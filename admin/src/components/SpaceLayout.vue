@@ -19,9 +19,19 @@ const spaceName = ref('')
 const error = ref('')
 const loading = ref(true)
 
+/** 表示名。設定画面でのリネームが即反映されるよう一覧ストアを優先する */
+const displayName = computed(
+  () =>
+    spacesStore.getSpace(props.spaceUid)?.name ||
+    spaceName.value ||
+    props.spaceUid
+)
+
 /** App 配下（AppLayout がサイドバーを描く）ではヘッダーを出さない */
 const isSpacePage = computed(() =>
-  ['space-home', 'space-assets', 'space-members'].includes(String(route.name))
+  ['space-home', 'space-assets', 'space-members', 'space-settings'].includes(
+    String(route.name)
+  )
 )
 
 async function load(spaceUid: string) {
@@ -61,7 +71,7 @@ function switchSpace(e: Event) {
       </RouterLink>
       <div class="flex items-center gap-2">
         <span class="text-base font-semibold text-slate-800">
-          {{ spaceName || props.spaceUid }}
+          {{ displayName }}
         </span>
         <span class="font-mono text-xs text-slate-400">{{ props.spaceUid }}</span>
       </div>
@@ -100,6 +110,13 @@ function switchSpace(e: Event) {
           active-class="bg-indigo-50 font-medium text-indigo-700"
         >
           メンバー
+        </RouterLink>
+        <RouterLink
+          :to="`/s/${props.spaceUid}/settings`"
+          class="rounded px-3 py-1.5 text-slate-600 hover:bg-slate-100"
+          active-class="bg-indigo-50 font-medium text-indigo-700"
+        >
+          設定
         </RouterLink>
       </nav>
 

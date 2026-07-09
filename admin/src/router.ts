@@ -14,6 +14,8 @@ import SpacesView from './views/SpacesView.vue'
 import AppsView from './views/AppsView.vue'
 import MembersView from './views/MembersView.vue'
 import AssetsView from './views/AssetsView.vue'
+import SpaceSettingsView from './views/SpaceSettingsView.vue'
+import AppSettingsView from './views/AppSettingsView.vue'
 import { LEGACY_APP_UID, LEGACY_SPACE_UID, setCurrentSpaceApp } from './space'
 
 /** 旧 URL（Phase 1 の / 直下）→ /s/yuji/a/profile/... の互換リダイレクト */
@@ -31,12 +33,14 @@ const routes: RouteRecordRaw[] = [
       { path: '', name: 'space-home', component: AppsView },
       { path: 'assets', name: 'space-assets', component: AssetsView },
       { path: 'members', name: 'space-members', component: MembersView },
+      { path: 'settings', name: 'space-settings', component: SpaceSettingsView },
       {
         path: 'a/:appUid',
         component: AppLayout,
         children: [
           { path: '', name: 'home', component: HomeView },
-          // モデルビルダー（静的パスなので下の :modelUid より優先される）
+          // 静的パス（下の :modelUid より優先される）
+          { path: 'settings', name: 'app-settings', component: AppSettingsView },
           { path: 'models', name: 'models', component: ModelsView },
           { path: 'models/new', name: 'model-new', component: ModelBuilderView },
           {

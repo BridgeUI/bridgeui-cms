@@ -135,7 +135,10 @@ service cloud.firestore {
       // -------------------------------------------------------------------
       match /apps/{appId} {
         allow read: if true;
-        allow write: if isOwner(spaceId);
+        allow create, delete: if isOwner(spaceId);
+        // uid は変更不可（サイト側の接続設定・SDK の解決キーのため）
+        allow update: if isOwner(spaceId)
+          && request.resource.data.uid == resource.data.uid;
 
         // モデル定義: owner のみ
         match /models/{modelId} {

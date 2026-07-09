@@ -11,6 +11,9 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID
 }
 
+/** 接続情報の表示（設定画面）で使う Firebase プロジェクト ID */
+export const projectId: string = firebaseConfig.projectId
+
 export const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
 export const db = getFirestore(app)

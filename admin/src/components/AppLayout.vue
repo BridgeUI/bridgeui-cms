@@ -102,6 +102,17 @@ function switchSpace(e: Event) {
         </template>
 
         <p class="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          App
+        </p>
+        <RouterLink
+          :to="{ name: 'app-settings', params: baseParams }"
+          class="block rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+          active-class="bg-indigo-50 font-medium text-indigo-700"
+        >
+          設定・連携
+        </RouterLink>
+
+        <p class="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-400">
           スペース
         </p>
         <RouterLink

@@ -18,6 +18,7 @@ import {
   getDoc,
   getDocs,
   query,
+  updateDoc,
   where,
   writeBatch
 } from 'firebase/firestore'
@@ -204,6 +205,19 @@ async function createSpace(uidInput: string, nameInput: string): Promise<SpaceLi
   return item
 }
 
+/**
+ * スペース名を変更する（owner のみ。uid は rules レベルで変更不可）。
+ * 一覧キャッシュも更新し、ヘッダー等の表示に即時反映させる。
+ */
+async function renameSpace(spaceId: string, nameInput: string): Promise<void> {
+  const name = nameInput.trim()
+  if (name === '') throw new Error('スペース名を入力してください')
+  await updateDoc(doc(db, 'spaces', spaceId), { name })
+  spaces.value = spaces.value.map((s) =>
+    s.spaceId === spaceId ? { ...s, name } : s
+  )
+}
+
 /** 招待を受諾する（member 作成 + invite 削除を 1 バッチで） */
 async function acceptInvite(invite: InviteItem): Promise<void> {
   const user = requireUser()
@@ -238,6 +252,7 @@ export function useSpaces() {
     ensureLoaded,
     reload,
     createSpace,
+    renameSpace,
     acceptInvite,
     declineInvite,
     getSpace: (spaceUid: string): SpaceListItem | undefined =>
