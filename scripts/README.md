@@ -207,6 +207,11 @@ node scripts/migrate-assets.mjs
 | `--dry-run` | オフ | 書き込まず、コピー対象と content 書き換え件数を表示するだけ |
 | `--delete-old` | オフ | 新パスへのコピーが存在することを確認した**後で**、v0 実体 `assets/{assetId}/{fileName}` を削除（オプトイン） |
 
+> **実行順序の注意**: migrate-assets の**後に** seed-space.mjs を再実行すると、
+> 旧パス `contents/` のコンテンツ（書き換え前の `src`）が新パスへ merge 上書きされ、
+> `src` の書き換えが巻き戻る。その場合は migrate-assets をもう一度実行すれば復元される
+> （冪等なので安全）。旧パスを `--delete-old` で削除した後はこの問題は起きない。
+
 処理内容（**冪等** — 再実行しても二重コピー・二重書き換えは起きない）:
 
 1. `spaces/{spaceId}/assets/*` を走査。`path`（無ければ `src` から導出）が v0 パス

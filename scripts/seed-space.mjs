@@ -258,7 +258,9 @@ async function main() {
   console.log(`\nspaceUids/${cli['space-uid']} -> spaces/${spaceId} (${spaceCreated ? 'created' : 'already existed, reused'})`)
 
   // 3. Owner member.
-  const memberData = { role: 'owner', invitedBy: null }
+  // `uid` is duplicated into the doc body: the admin discovers a user's
+  // spaces via collectionGroup('members').where('uid', '==', ...).
+  const memberData = { role: 'owner', uid: owner.uid, invitedBy: null }
   if (owner.email) memberData.email = owner.email
   await ctx.db.collection('spaces').doc(spaceId).collection('members').doc(owner.uid).set(memberData, { merge: true })
   console.log(`members/${owner.uid} (role: owner)`)
