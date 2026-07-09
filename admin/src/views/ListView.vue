@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { getModel, sortByOrder } from '@portfolio-cms/schema'
+import { getTitle, sortByOrder } from '@portfolio-cms/schema'
+import { useModels } from '../models'
 import { fetchItems, deleteItem, type ContentItem } from '../content'
 
 const props = defineProps<{ modelUid: string }>()
 const router = useRouter()
+const store = useModels()
 
 const items = ref<ContentItem[]>([])
 const loading = ref(false)
 const error = ref('')
 
-const model = computed(() => getModel(props.modelUid))
+const model = computed(() => store.getModel(props.modelUid))
 
 const sortedItems = computed(() => {
   const m = model.value
@@ -22,9 +24,7 @@ const sortedItems = computed(() => {
 function titleOf(item: ContentItem): string {
   const m = model.value
   if (!m) return item._id
-  const raw = item[m.titleField]
-  const value = typeof raw === 'string' ? raw : raw == null ? '' : String(raw)
-  return value.trim() === '' ? '(無題)' : value
+  return getTitle(m, item)
 }
 
 function formatDate(iso: string | undefined): string {
@@ -35,14 +35,15 @@ function formatDate(iso: string | undefined): string {
 }
 
 async function load() {
-  if (!model.value) {
-    error.value = `モデル "${props.modelUid}" は存在しません`
-    items.value = []
-    return
-  }
   loading.value = true
   error.value = ''
   try {
+    await store.ensureLoaded()
+    if (!model.value) {
+      error.value = store.error.value || `モデル "${props.modelUid}" は存在しません`
+      items.value = []
+      return
+    }
     items.value = await fetchItems(props.modelUid)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '読み込みに失敗しました'

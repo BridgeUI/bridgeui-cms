@@ -3,15 +3,29 @@ import { ref } from 'vue'
 import { useAuth } from '../auth'
 import { useEmulators } from '../firebase'
 
-const { signIn } = useAuth()
+const { signIn, signInAsTestUser } = useAuth()
 const error = ref('')
 const loading = ref(false)
+const testEmail = ref('yuji@bridgeui.co')
 
 async function handleSignIn() {
   error.value = ''
   loading.value = true
   try {
     await signIn()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'サインインに失敗しました'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function handleTestSignIn() {
+  if (!testEmail.value.trim()) return
+  error.value = ''
+  loading.value = true
+  try {
+    await signInAsTestUser(testEmail.value.trim())
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'サインインに失敗しました'
   } finally {
@@ -32,11 +46,23 @@ async function handleSignIn() {
 
       <p v-if="error" class="mt-4 text-sm text-red-600">{{ error }}</p>
 
-      <p v-if="useEmulators" class="mt-6 border-t border-slate-100 pt-4 text-xs text-slate-400">
-        エミュレータ接続中です。Emulator UI
-        (<span class="font-mono">http://127.0.0.1:4000</span>)
-        の Authentication タブから任意のユーザーを作成してサインインできます。
-      </p>
+      <div v-if="useEmulators" class="mt-6 border-t border-slate-100 pt-4">
+        <p class="mb-2 text-xs text-slate-400">
+          エミュレータ接続中です。ポップアップなしでテストユーザーとして
+          サインインできます。
+        </p>
+        <form class="flex gap-2" @submit.prevent="handleTestSignIn">
+          <input
+            v-model="testEmail"
+            type="email"
+            class="input flex-1"
+            placeholder="test@example.com"
+          />
+          <button type="submit" class="btn-secondary whitespace-nowrap" :disabled="loading">
+            テストサインイン
+          </button>
+        </form>
+      </div>
     </div>
   </div>
 </template>

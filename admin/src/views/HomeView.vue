@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { models } from '@portfolio-cms/schema'
+import { onMounted } from 'vue'
+import { useModels } from '../models'
+
+const store = useModels()
+
+onMounted(() => {
+  store.ensureLoaded()
+})
 </script>
 
 <template>
@@ -8,15 +15,35 @@ import { models } from '@portfolio-cms/schema'
     <p class="mb-6 text-sm text-slate-500">
       左のメニューから編集するコンテンツモデルを選択してください。
     </p>
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      <RouterLink
-        v-for="model in models"
-        :key="model.uid"
-        :to="{ name: 'list', params: { modelUid: model.uid } }"
-        class="rounded-lg border border-slate-200 bg-white p-4 text-sm font-medium text-slate-700 shadow-sm hover:border-indigo-300 hover:text-indigo-700"
+
+    <p v-if="store.loading.value" class="py-10 text-center text-sm text-slate-500">
+      読み込み中...
+    </p>
+    <p
+      v-else-if="store.error.value"
+      class="rounded-md bg-red-50 px-4 py-3 text-sm text-red-700"
+    >
+      {{ store.error.value }}
+    </p>
+
+    <template v-else>
+      <p
+        v-for="warning in store.warnings.value"
+        :key="warning"
+        class="mb-3 rounded-md bg-amber-50 px-4 py-3 text-xs text-amber-700"
       >
-        {{ model.label }}
-      </RouterLink>
-    </div>
+        {{ warning }}
+      </p>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <RouterLink
+          v-for="model in store.models.value"
+          :key="model.uid"
+          :to="{ name: 'list', params: { modelUid: model.uid } }"
+          class="rounded-lg border border-slate-200 bg-white p-4 text-sm font-medium text-slate-700 shadow-sm hover:border-indigo-300 hover:text-indigo-700"
+        >
+          {{ model.label }}
+        </RouterLink>
+      </div>
+    </template>
   </div>
 </template>

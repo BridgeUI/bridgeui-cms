@@ -4,7 +4,8 @@ import {
   getDoc,
   getDocs,
   setDoc,
-  deleteDoc
+  deleteDoc,
+  type CollectionReference
 } from 'firebase/firestore'
 import {
   ref as storageRef,
@@ -12,6 +13,7 @@ import {
   getDownloadURL
 } from 'firebase/storage'
 import { db, storage } from './firebase'
+import { resolveSpace } from './space'
 import type { ContentSys, ImageAsset } from '@portfolio-cms/schema'
 
 export interface ContentItem {
@@ -20,13 +22,27 @@ export interface ContentItem {
   [key: string]: unknown
 }
 
-function itemsCollection(modelUid: string) {
-  return collection(db, 'contents', modelUid, 'items')
+/**
+ * コンテンツは新レイアウト spaces/{spaceId}/apps/{appId}/contents/{modelUid}/items
+ * に格納される（DESIGN.md §5。フィールドの格納形式は v0 と同一）。
+ */
+async function itemsCollection(modelUid: string): Promise<CollectionReference> {
+  const { spaceId, appId } = await resolveSpace()
+  return collection(
+    db,
+    'spaces',
+    spaceId,
+    'apps',
+    appId,
+    'contents',
+    modelUid,
+    'items'
+  )
 }
 
 /** Fetch every item of a model. `_id` is taken from the document id. */
 export async function fetchItems(modelUid: string): Promise<ContentItem[]> {
-  const snap = await getDocs(itemsCollection(modelUid))
+  const snap = await getDocs(await itemsCollection(modelUid))
   return snap.docs.map((d) => normalize(d.id, d.data()))
 }
 
@@ -34,7 +50,7 @@ export async function fetchItem(
   modelUid: string,
   id: string
 ): Promise<ContentItem | null> {
-  const d = await getDoc(doc(db, 'contents', modelUid, 'items', id))
+  const d = await getDoc(doc(await itemsCollection(modelUid), id))
   if (!d.exists()) return null
   return normalize(d.id, d.data())
 }
@@ -63,9 +79,8 @@ export async function saveItem(
 ): Promise<SaveResult> {
   const now = new Date().toISOString()
   const isNew = !id
-  const ref = isNew
-    ? doc(itemsCollection(modelUid))
-    : doc(db, 'contents', modelUid, 'items', id as string)
+  const col = await itemsCollection(modelUid)
+  const ref = isNew ? doc(col) : doc(col, id as string)
 
   // Strip internal keys from the payload before writing.
   const payload: Record<string, unknown> = { ...fields }
@@ -82,7 +97,7 @@ export async function saveItem(
 }
 
 export async function deleteItem(modelUid: string, id: string): Promise<void> {
-  await deleteDoc(doc(db, 'contents', modelUid, 'items', id))
+  await deleteDoc(doc(await itemsCollection(modelUid), id))
 }
 
 /** Read intrinsic dimensions of an image file in the browser. */
@@ -110,6 +125,9 @@ function readImageSize(
 
 /**
  * Upload a file to `assets/{uuid}/{fileName}` and return an ImageAsset.
+ *
+ * Storage パスは当面 v0 のまま（スペース分離は Phase 2）。
+ * メタデータは spaces/{spaceId}/assets/{assetId} にも書く（DESIGN.md §5）。
  */
 export async function uploadImage(file: File): Promise<ImageAsset> {
   const uuid = crypto.randomUUID()
@@ -118,7 +136,7 @@ export async function uploadImage(file: File): Promise<ImageAsset> {
   const ref = storageRef(storage, path)
   await uploadBytes(ref, file, { contentType: file.type })
   const src = await getDownloadURL(ref)
-  return {
+  const asset: ImageAsset = {
     _id: uuid,
     src,
     fileName: file.name,
@@ -127,4 +145,10 @@ export async function uploadImage(file: File): Promise<ImageAsset> {
     height,
     altText: ''
   }
+
+  // アセットメタデータ（seed-space.mjs と同じく ImageAsset をそのまま格納）
+  const { spaceId } = await resolveSpace()
+  await setDoc(doc(db, 'spaces', spaceId, 'assets', uuid), asset)
+
+  return asset
 }

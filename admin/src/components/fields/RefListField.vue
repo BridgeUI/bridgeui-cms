@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { getModel } from '@portfolio-cms/schema'
+import { useModels } from '../../models'
 import { fetchItems, type ContentItem } from '../../content'
 
 const props = defineProps<{
@@ -9,11 +9,13 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:modelValue': [string[]] }>()
 
+const store = useModels()
+
 const items = ref<ContentItem[]>([])
 const loading = ref(false)
 const error = ref('')
 
-const target = computed(() => getModel(props.targetModel))
+const target = computed(() => store.getModel(props.targetModel))
 
 function selectedIds(): string[] {
   return props.modelValue ? [...props.modelValue] : []
@@ -60,6 +62,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
+    await store.ensureLoaded()
     items.value = await fetchItems(props.targetModel)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '参照先の読み込みに失敗しました'

@@ -1,71 +1,70 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { getModel, type FieldDef } from '@portfolio-cms/schema'
+import { defaultFieldValue, validateContent } from '@portfolio-cms/schema'
+import { useModels } from '../models'
 import { fetchItem, saveItem } from '../content'
 import FieldEditor from '../components/FieldEditor.vue'
 
 const props = defineProps<{ modelUid: string; id?: string }>()
 const router = useRouter()
+const store = useModels()
 
-const model = computed(() => getModel(props.modelUid))
+const model = computed(() => store.getModel(props.modelUid))
 const isNew = computed(() => !props.id)
 
 const form = reactive<Record<string, unknown>>({})
 const createdAt = ref<string | undefined>(undefined)
+/**
+ * フィールド削除後の残置データ（DESIGN.md §5: 削除フィールドの値は
+ * 表示されなくなるだけで消さない）。保存時にフォーム値の下に敷いて書き戻す。
+ */
+const extraData = ref<Record<string, unknown>>({})
 
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const success = ref('')
 
-function defaultValue(field: FieldDef): unknown {
-  switch (field.type) {
-    case 'number':
-      return null
-    case 'boolean':
-      return false
-    case 'image':
-      return null
-    case 'imageList':
-    case 'objectList':
-    case 'refList':
-      return []
-    default:
-      return ''
-  }
-}
-
 function resetForm() {
   const m = model.value
   if (!m) return
   for (const key of Object.keys(form)) delete form[key]
-  for (const field of m.fields) form[field.uid] = defaultValue(field)
+  for (const field of m.fields) form[field.uid] = defaultFieldValue(field)
+  extraData.value = {}
 }
 
 async function load() {
   error.value = ''
   success.value = ''
-  const m = model.value
-  if (!m) {
-    error.value = `モデル "${props.modelUid}" は存在しません`
-    return
-  }
-  resetForm()
-  createdAt.value = undefined
-  if (!props.id) return
-
   loading.value = true
   try {
+    await store.ensureLoaded()
+    const m = model.value
+    if (!m) {
+      error.value = store.error.value || `モデル "${props.modelUid}" は存在しません`
+      return
+    }
+    resetForm()
+    createdAt.value = undefined
+    if (!props.id) return
+
     const item = await fetchItem(props.modelUid, props.id)
     if (!item) {
       error.value = 'アイテムが見つかりません'
       return
     }
     createdAt.value = item._sys?.createdAt
+    const known = new Set(m.fields.map((f) => f.uid))
+    const extra: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(item)) {
+      if (key === '_id' || key === '_sys' || known.has(key)) continue
+      extra[key] = value
+    }
+    extraData.value = extra
     for (const field of m.fields) {
       const v = item[field.uid]
-      form[field.uid] = v === undefined ? defaultValue(field) : v
+      form[field.uid] = v === undefined ? defaultFieldValue(field) : v
     }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '読み込みに失敗しました'
@@ -74,34 +73,28 @@ async function load() {
   }
 }
 
-function validate(): string | null {
-  const m = model.value
-  if (!m) return 'モデルが不正です'
-  for (const field of m.fields) {
-    if (!field.required) continue
-    const v = form[field.uid]
-    const empty =
-      v === '' ||
-      v === null ||
-      v === undefined ||
-      (Array.isArray(v) && v.length === 0)
-    if (empty) return `「${field.label}」は必須です`
-  }
-  return null
-}
-
 async function save() {
   error.value = ''
   success.value = ''
-  const problem = validate()
-  if (problem) {
-    error.value = problem
+  const m = model.value
+  if (!m) {
+    error.value = 'モデルが不正です'
     return
   }
+
+  const values: Record<string, unknown> = {}
+  for (const field of m.fields) values[field.uid] = form[field.uid]
+
+  const result = validateContent(m, values)
+  if (!result.ok) {
+    error.value = result.errors.join('\n')
+    return
+  }
+
   saving.value = true
   try {
-    const payload: Record<string, unknown> = {}
-    for (const field of model.value!.fields) payload[field.uid] = form[field.uid]
+    // 残置データ（extraData）を下に敷いて、モデル外のフィールド値を保存で消さない
+    const payload: Record<string, unknown> = { ...extraData.value, ...values }
 
     const res = await saveItem(
       props.modelUid,
@@ -145,7 +138,10 @@ watch(
       {{ isNew ? '新規作成' : '編集' }}
     </h1>
 
-    <p v-if="error" class="mb-4 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
+    <p
+      v-if="error"
+      class="mb-4 whitespace-pre-line rounded-md bg-red-50 px-4 py-3 text-sm text-red-700"
+    >
       {{ error }}
     </p>
     <p v-if="success" class="mb-4 rounded-md bg-green-50 px-4 py-3 text-sm text-green-700">

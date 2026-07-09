@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { models } from '@portfolio-cms/schema'
+import { onMounted } from 'vue'
 import { useAuth } from '../auth'
 import { useEmulators } from '../firebase'
+import { useModels } from '../models'
 
 const { user, signOut } = useAuth()
+const store = useModels()
+
+onMounted(() => {
+  store.ensureLoaded()
+})
 </script>
 
 <template>
@@ -20,14 +26,34 @@ const { user, signOut } = useAuth()
       </div>
 
       <nav class="flex-1 overflow-y-auto p-2">
+        <p class="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          コンテンツ
+        </p>
+        <p v-if="store.loading.value" class="px-3 py-2 text-xs text-slate-400">
+          読み込み中...
+        </p>
+        <p v-else-if="store.error.value" class="px-3 py-2 text-xs text-red-600">
+          {{ store.error.value }}
+        </p>
         <RouterLink
-          v-for="model in models"
+          v-for="model in store.models.value"
           :key="model.uid"
           :to="{ name: 'list', params: { modelUid: model.uid } }"
           class="block rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
           active-class="bg-indigo-50 font-medium text-indigo-700"
         >
           {{ model.label }}
+        </RouterLink>
+
+        <p class="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          スキーマ
+        </p>
+        <RouterLink
+          :to="{ name: 'models' }"
+          class="block rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+          active-class="bg-indigo-50 font-medium text-indigo-700"
+        >
+          モデル管理
         </RouterLink>
       </nav>
 
