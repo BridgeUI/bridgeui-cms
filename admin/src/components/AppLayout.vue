@@ -1,0 +1,47 @@
+<script setup lang="ts">
+import { models } from '@portfolio-cms/schema'
+import { useAuth } from '../auth'
+import { useEmulators } from '../firebase'
+
+const { user, signOut } = useAuth()
+</script>
+
+<template>
+  <div class="flex h-full">
+    <!-- サイドバー -->
+    <aside class="flex w-60 flex-shrink-0 flex-col border-r border-slate-200 bg-white">
+      <div class="border-b border-slate-200 px-4 py-4">
+        <RouterLink to="/" class="block text-base font-semibold text-slate-800">
+          Portfolio CMS
+        </RouterLink>
+        <p v-if="useEmulators" class="mt-1 text-xs text-amber-600">
+          Emulator モード
+        </p>
+      </div>
+
+      <nav class="flex-1 overflow-y-auto p-2">
+        <RouterLink
+          v-for="model in models"
+          :key="model.uid"
+          :to="{ name: 'list', params: { modelUid: model.uid } }"
+          class="block rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+          active-class="bg-indigo-50 font-medium text-indigo-700"
+        >
+          {{ model.label }}
+        </RouterLink>
+      </nav>
+
+      <div class="border-t border-slate-200 p-3">
+        <p class="mb-2 truncate text-xs text-slate-500" :title="user?.email ?? ''">
+          {{ user?.email }}
+        </p>
+        <button class="btn-secondary w-full" @click="signOut">ログアウト</button>
+      </div>
+    </aside>
+
+    <!-- メイン -->
+    <main class="flex-1 overflow-y-auto">
+      <RouterView />
+    </main>
+  </div>
+</template>

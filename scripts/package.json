@@ -1,5 +1,13 @@
 {
   "name": "@portfolio-cms/scripts",
   "version": "0.1.0",
-  "private": true
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "export:newt": "node export-newt.mjs",
+    "import:firebase": "node import-firebase.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.6.0"
+  }
 }
