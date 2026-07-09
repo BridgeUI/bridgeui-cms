@@ -91,7 +91,11 @@ const { items } = await client.getContents({ modelUid: 'work', query: { depth: 2
 
 `spaceUid` / `appUid` を省略した v0 形式の呼び出しは deprecated だが、
 `yuji/profile` へのフォールバックで当面動作する（Portfolio-v2 移行猶予）。
-移行手順は [packages/client/README.md](packages/client/README.md) を参照。
+
+ウェブサイト側でつなぎ込む手順（本番の接続値・モデル一覧・フィールド形式・
+Nuxt/Vue 例）は **[docs/website-integration.md](docs/website-integration.md)** に、
+SDK の API 詳細と Newt 移行の before/after は
+[packages/client/README.md](packages/client/README.md) にまとめてある。
 
 ## ローカル検証（エミュレータ）
 
