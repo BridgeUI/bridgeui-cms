@@ -1,5 +1,5 @@
 /**
- * Public type surface for `@portfolio-cms/client`.
+ * Public type surface for `@bridgeui/cms-client`.
  *
  * Mirrors the subset of `newt-client-js` used by the portfolio site so that
  * existing consumers (see Portfolio-v2/composables/newt/index.ts) can switch

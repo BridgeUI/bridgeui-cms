@@ -81,7 +81,7 @@ const clientSnippet = computed(() => {
   const emulatorOptions = useEmulators
     ? `,\n  host: '127.0.0.1:8080',\n  ssl: false`
     : ''
-  return `import { createClient } from '@portfolio-cms/client'
+  return `import { createClient } from '@bridgeui/cms-client'
 
 const client = createClient({
   projectId: '${projectId}',
@@ -184,7 +184,7 @@ const restEndpoint = computed(() => {
         </h2>
         <p class="mb-4 text-xs text-slate-500">
           コンテンツの読み取りは公開されており、<strong>API トークンは不要</strong>です。
-          <code class="rounded bg-slate-100 px-1">@portfolio-cms/client</code>
+          <code class="rounded bg-slate-100 px-1">@bridgeui/cms-client</code>
           （newt-client-js 互換・依存ゼロ）を使うのが最も簡単です。
           詳細はリポジトリの docs/website-integration.md を参照してください。
         </p>

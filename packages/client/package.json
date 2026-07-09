@@ -1,8 +1,22 @@
 {
-  "name": "@portfolio-cms/client",
+  "name": "@bridgeui/cms-client",
   "version": "0.1.0",
-  "private": true,
-  "description": "Newt (newt-client-js) API-compatible read-only client SDK backed by Firestore REST API v1.",
+  "description": "Newt (newt-client-js) API-compatible read-only client SDK for the BridgeUI CMS, backed by Firestore REST API v1. Zero dependencies.",
+  "keywords": [
+    "cms",
+    "headless-cms",
+    "firestore",
+    "firebase",
+    "newt",
+    "newt-client-js"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BridgeUI/bridgeui-cms.git",
+    "directory": "packages/client"
+  },
+  "homepage": "https://github.com/BridgeUI/bridgeui-cms/tree/main/packages/client#readme",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -17,14 +31,20 @@
   "files": [
     "dist"
   ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup",
-    "dev": "tsup --watch"
-  },
-  "dependencies": {
-    "@portfolio-cms/schema": "0.1.0"
+    "dev": "tsup --watch",
+    "prepublishOnly": "tsup"
   },
   "devDependencies": {
+    "@portfolio-cms/schema": "0.1.0",
     "tsup": "^8.3.5",
     "typescript": "^5.5.0"
   }

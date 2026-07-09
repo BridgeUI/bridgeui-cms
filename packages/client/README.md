@@ -1,4 +1,4 @@
-# @portfolio-cms/client
+# @bridgeui/cms-client
 
 Read-only client SDK for the Firestore-backed headless CMS in this repo,
 API-compatible with the subset of [`newt-client-js`](https://github.com/Newt-Inc/newt-client-js)
@@ -23,23 +23,19 @@ access on the model/content paths.
 
 ## Install
 
-From within this monorepo, other workspace packages can depend on it via the
-workspace protocol. For an external consumer (e.g. `Portfolio-v2`), build
-this package first, then install it by path:
-
 ```bash
-# in portfolio-cms/
-npm run build -w packages/client
-
-# in Portfolio-v2/
-npm install ../portfolio-cms/packages/client
-# → adds "@portfolio-cms/client": "file:../portfolio-cms/packages/client"
+npm install @bridgeui/cms-client
 ```
+
+From within this monorepo, other workspace packages can depend on it via the
+workspace protocol. A local checkout can also be installed by path
+(`npm install ../portfolio-cms/packages/client`) after
+`npm run build -w packages/client`.
 
 ## Usage
 
 ```ts
-import { createClient } from '@portfolio-cms/client'
+import { createClient } from '@bridgeui/cms-client'
 
 const client = createClient({
   projectId: 'your-firebase-project-id',
@@ -137,8 +133,8 @@ The composables in `Portfolio-v2/composables/newt/index.ts` and the types in
 ### 1. Install this package
 
 ```bash
-cd ../Portfolio-v2
-npm install ../portfolio-cms/packages/client
+cd Portfolio-v2
+npm install @bridgeui/cms-client
 npm uninstall newt-client-js
 ```
 
@@ -150,7 +146,7 @@ Only the import line changes — every model interface stays as-is.
 -import { Content, Content, Content } from 'newt-client-js'
 -
 -const { Content } = require('newt-client-js');
-+import type { Content } from '@portfolio-cms/client'
++import type { Content } from '@bridgeui/cms-client'
 
  type NewtConfig = {
    spaceUid: string
@@ -175,7 +171,7 @@ over verbatim, and `token` is replaced by `projectId`.
 
 ```diff
 -import { createClient } from 'newt-client-js'
-+import { createClient } from '@portfolio-cms/client'
++import { createClient } from '@bridgeui/cms-client'
  import { Career, Lecture, Media, NewtConfig, Paper, Patent, Profile, Publish, Resume, Statement, TopImage, Work } from '@/@types/newt'
 
 -const config: NewtConfig  = {

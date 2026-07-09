@@ -12,14 +12,14 @@
 
 - コンテンツは **Firestore に格納**され、`firestore.rules` により
   **公開・未認証で読み取り可能**（書き込みは管理UIのメンバーのみ）。
-- ウェブサイトは **`@portfolio-cms/client`** を使って読む。これは
+- ウェブサイトは **`@bridgeui/cms-client`** を使って読む。これは
   [`newt-client-js`](https://github.com/Newt-Inc/newt-client-js) 互換の表面を持つ
   **依存ゼロ・`fetch` だけの読み取り専用 SDK**（Node 18+ / ブラウザ両対応）。
 - **APIトークンは不要**（公開readのため）。Newt の CDN API トークンに相当するものはない。
 - 画像は Firebase Storage 上の公開 URL（`ImageAsset.src`）でそのまま `<img src>` に使える。
 
 ```
-ウェブサイト ──@portfolio-cms/client──▶ Firestore REST (公開read) ──▶ コンテンツ
+ウェブサイト ──@bridgeui/cms-client──▶ Firestore REST (公開read) ──▶ コンテンツ
                                     └─▶ Firebase Storage (公開URL)  ──▶ 画像
 ```
 
@@ -41,24 +41,19 @@
 
 ## 3. セットアップ
 
-`@portfolio-cms/client` は npm 未公開のワークスペースパッケージです。ビルドして
-パス指定でインストールします。
+`@bridgeui/cms-client` は npm に公開されています。
 
 ```bash
-# portfolio-cms リポジトリ側でビルド
-cd portfolio-cms
-npm run build -w packages/client
-
-# ウェブサイト側でインストール
-cd ../Portfolio-v2
-npm install ../portfolio-cms/packages/client
-# → package.json に "@portfolio-cms/client": "file:../portfolio-cms/packages/client"
+npm install @bridgeui/cms-client
 ```
+
+（モノレポをローカルに clone している場合は
+`npm install ../portfolio-cms/packages/client` のパスインストールも引き続き可能）
 
 ## 4. 基本的な使い方
 
 ```ts
-import { createClient } from '@portfolio-cms/client'
+import { createClient } from '@bridgeui/cms-client'
 
 const client = createClient({
   projectId: 'yuji-portfolio-cms',
@@ -148,7 +143,7 @@ Portfolio-v2 の `composables/` に置く想定の例。
 
 ```ts
 // composables/cms.ts
-import { createClient } from '@portfolio-cms/client'
+import { createClient } from '@bridgeui/cms-client'
 
 const client = createClient({
   projectId: useRuntimeConfig().public.firebaseProjectId, // 'yuji-portfolio-cms'
