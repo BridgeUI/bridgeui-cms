@@ -5,10 +5,12 @@
  * `depth >= 1` replaces those ID arrays with the resolved content objects;
  * `depth >= 2` additionally resolves `refList` fields found one level deeper,
  * and so on.
+ *
+ * Model definitions are supplied by the caller (fetched at runtime from
+ * `spaces/{spaceId}/apps/{appId}/models` — DESIGN.md §7); this module no
+ * longer consults the hardcoded v0 schema.
  */
-import { getModel } from '@portfolio-cms/schema'
-import { decodeDocument } from './decode'
-import { fetchCollection } from './rest'
+import { findModel, type ModelDef } from '@portfolio-cms/schema'
 import type { Content } from './types'
 
 /**
@@ -17,19 +19,22 @@ import type { Content } from './types'
  * (e.g. two different `refList` fields pointing at the same model, or
  * the same model referenced again while resolving a nested `depth`)
  * only hits the network once.
+ *
+ * The actual fetch (path layout, decoding) is injected by the client,
+ * which knows where the app's contents live.
  */
 export class ModelCache {
-  private readonly baseUrl: string
+  private readonly fetchItems: (modelUid: string) => Promise<Content[]>
   private readonly pending = new Map<string, Promise<Content[]>>()
 
-  constructor(baseUrl: string) {
-    this.baseUrl = baseUrl
+  constructor(fetchItems: (modelUid: string) => Promise<Content[]>) {
+    this.fetchItems = fetchItems
   }
 
   getAll(modelUid: string): Promise<Content[]> {
     let promise = this.pending.get(modelUid)
     if (!promise) {
-      promise = fetchCollection(this.baseUrl, modelUid).then((docs) => docs.map(decodeDocument))
+      promise = this.fetchItems(modelUid)
       this.pending.set(modelUid, promise)
     }
     return promise
@@ -38,8 +43,10 @@ export class ModelCache {
 
 /**
  * Resolves `refList` fields on `items` (all belonging to `modelUid`) up to
- * `depth` levels deep. Referenced IDs that no longer exist are silently
- * dropped (matches Newt's "soft delete reference" behaviour).
+ * `depth` levels deep, using `models` (the app's runtime model definitions)
+ * to know which fields are `refList` and what they point at. Referenced IDs
+ * that no longer exist are silently dropped (matches Newt's "soft delete
+ * reference" behaviour).
  *
  * Returns new item objects; never mutates `items` or cached collections.
  */
@@ -47,11 +54,12 @@ export async function resolveDepth(
   items: Content[],
   modelUid: string,
   depth: number,
-  cache: ModelCache
+  cache: ModelCache,
+  models: ModelDef[]
 ): Promise<Content[]> {
   if (depth < 1 || items.length === 0) return items
 
-  const model = getModel(modelUid)
+  const model = findModel(models, modelUid)
   if (!model) return items
 
   const refFields = model.fields.filter((field) => field.type === 'refList' && field.model)
@@ -83,7 +91,7 @@ export async function resolveDepth(
         .filter((value): value is Content => value !== undefined)
 
       if (depth >= 2) {
-        refItems = await resolveDepth(refItems, targetModelUid, depth - 1, cache)
+        refItems = await resolveDepth(refItems, targetModelUid, depth - 1, cache, models)
       }
 
       clone[field.uid] = refItems

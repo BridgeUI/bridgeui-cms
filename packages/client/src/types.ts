@@ -11,6 +11,24 @@ export interface ClientConfig {
   /** Firebase project ID. */
   projectId: string
   /**
+   * Space uid (Newt-style human-readable identifier, e.g. `'yuji'`).
+   * Resolved once per client instance via the `spaceUids/{spaceUid}`
+   * reservation document to the internal `spaceId` (DESIGN.md §5).
+   *
+   * Must be provided together with `appUid`. Omitting both is deprecated
+   * (v0 compatibility) and falls back to `spaceUid: 'yuji', appUid: 'profile'`.
+   */
+  spaceUid?: string
+  /**
+   * App uid within the space (e.g. `'profile'`).
+   * Resolved once per client instance by querying `spaces/{spaceId}/apps`
+   * for `uid == appUid`.
+   *
+   * Must be provided together with `spaceUid`. Omitting both is deprecated
+   * (v0 compatibility) and falls back to `spaceUid: 'yuji', appUid: 'profile'`.
+   */
+  appUid?: string
+  /**
    * Firestore REST API host.
    * Defaults to `firestore.googleapis.com`. Use `127.0.0.1:8080` (or similar)
    * to target the Firestore emulator.
@@ -56,14 +74,20 @@ export interface GetContentsQuery {
 }
 
 export interface GetContentsParams {
-  /** Accepted for `newt-client-js` API compatibility; ignored. */
+  /**
+   * Accepted for `newt-client-js` call-site compatibility; ignored.
+   * The app is fixed per client instance via `createClient({ appUid })`.
+   */
   appUid?: string
   modelUid: string
   query?: GetContentsQuery
 }
 
 export interface GetContentParams {
-  /** Accepted for `newt-client-js` API compatibility; ignored. */
+  /**
+   * Accepted for `newt-client-js` call-site compatibility; ignored.
+   * The app is fixed per client instance via `createClient({ appUid })`.
+   */
   appUid?: string
   modelUid: string
   contentId: string
