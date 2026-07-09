@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Admin accounts allowed to write content.
+    // Add / change Google account emails here and redeploy rules.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email in [
+          'yuji@bridgeui.co'
+        ];
+    }
+
+    match /contents/{model}/items/{id} {
+      // Public headless-CMS read (the portfolio site fetches anonymously)
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}

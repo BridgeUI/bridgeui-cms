@@ -1,0 +1,17 @@
+{
+  "name": "portfolio-cms",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "admin",
+    "scripts"
+  ],
+  "scripts": {
+    "build": "npm run build -w packages/schema && npm run build -w packages/client && npm run build -w admin",
+    "dev": "npm run dev -w admin",
+    "emulators": "firebase emulators:start",
+    "export:newt": "npm run export:newt -w scripts",
+    "import:firebase": "npm run import:firebase -w scripts"
+  }
+}
