@@ -1,5 +1,5 @@
 {
-  "name": "@bridgeui/cms-client",
+  "name": "@bridgeuidev/cms-client",
   "version": "0.1.0",
   "description": "Newt (newt-client-js) API-compatible read-only client SDK for the BridgeUI CMS, backed by Firestore REST API v1. Zero dependencies.",
   "keywords": [

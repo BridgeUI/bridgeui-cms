@@ -75,7 +75,7 @@ export function createClient(config: ClientConfig): Client {
   if (isLegacyConfig && !warnedDeprecatedConfig) {
     warnedDeprecatedConfig = true
     console.warn(
-      '[@bridgeui/cms-client] createClient() without "spaceUid"/"appUid" is deprecated. ' +
+      '[@bridgeuidev/cms-client] createClient() without "spaceUid"/"appUid" is deprecated. ' +
         `Falling back to spaceUid: '${LEGACY_SPACE_UID}', appUid: '${LEGACY_APP_UID}'. ` +
         'Pass both options explicitly (DESIGN.md §7).'
     )
@@ -130,7 +130,7 @@ export function createClient(config: ClientConfig): Client {
         models.push(result.value)
       } else {
         console.warn(
-          `[@bridgeui/cms-client] ignoring invalid model definition "${documentId(doc.name)}" ` +
+          `[@bridgeuidev/cms-client] ignoring invalid model definition "${documentId(doc.name)}" ` +
             `in ${appPath}/models: ${result.errors.join(' / ')}`
         )
       }

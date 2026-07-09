@@ -79,7 +79,7 @@ firebase deploy --only hosting     # admin/dist を Firebase Hosting へ公開
 ### 4. サイト側（配信 SDK）
 
 ```ts
-import { createClient } from '@bridgeui/cms-client'
+import { createClient } from '@bridgeuidev/cms-client'
 
 const client = createClient({
   projectId: '<firebase-project-id>',
