@@ -1,0 +1,248 @@
+# 設計方針: 汎用マルチテナント・ヘッドレスCMSへの進化
+
+> **このドキュメントの位置づけ**
+> portfolio-cms を「単一ポートフォリオ専用のCMS」から「誰でも自分のウェブサイト用に
+> 自由なデータ構造を定義できる汎用ヘッドレスCMS」へ進化させるための設計方針。
+> 今後の実装セッションはこのドキュメントを正とし、変更する場合はまずここを更新すること。
+
+最終更新: 2026-07-10
+
+---
+
+## 1. 現状（v0）と限界
+
+v0 は Newt サービス終了（2026年10月）対応として、sasaki.dev（Portfolio-v2）の
+維持に必要な最小機能を実装したもの。
+
+| 項目 | v0 の実装 | 限界 |
+|---|---|---|
+| モデル定義 | `packages/schema` に **コードとしてハードコード**（12モデル） | モデル追加・変更に再ビルド/デプロイが必要。他ユーザー・他サイトで使えない |
+| テナント | 単一（yuji のポートフォリオ専用） | スペース/サイトの概念がない |
+| コンテンツ | `contents/{modelUid}/items/{id}` | モデルUIDがグローバル名前空間で衝突する |
+| 権限 | rules にメールアドレスを直書き | メンバー管理・ロールがない |
+| 配信 | Firestore REST 直読み（公開read） | 下書き非公開・トークン制御ができない |
+
+v0 の資産で汎用化後も維持するもの:
+
+- **FieldType の語彙**（text / textarea / html / number / boolean / date / select /
+  image / imageList / objectList / refList）と ImageAsset 形状
+- **newt-client-js 互換の SDK 表面**（`createClient` / `getContents` / `getFirstContent`）
+- 依存ゼロ・Firestore REST 直読みの配信方式（コスト最小）
+- モデル定義から管理UIフォームを動的生成するアプローチ（admin は既にモデル駆動）
+- エミュレータファーストの検証フロー
+
+## 2. ゴールと非目標
+
+### ゴール
+
+1. **セルフサービス**: ユーザーが自分でサインアップし、スペースを作成し、
+   モデル（データ構造）を GUI で自由に定義してコンテンツを入稿できる
+2. **マルチテナント**: 複数ユーザー・複数サイトが同一の Firebase プロジェクトに同居できる
+3. **Newt からの移行先になれる**: Newt の Space > App > Model > Field の概念に
+   対応づけられ、Newt ユーザーが違和感なく移行できる
+4. **既存サイトを壊さない**: sasaki.dev は各フェーズを通じて動き続ける
+
+### 非目標（明示的にやらないこと）
+
+- Newt の完全クローン（GraphQL、Webhook連携の網羅、Appテンプレート市場などは対象外）
+- WordPress のようなテーマ/レンダリング機能（ヘッドレスに徹する)
+- 巨大データ（1モデル数万件〜）のスケール最適化。個人〜小規模チームのサイトが対象
+- 課金・プラン管理（必要になった時点で別途設計）
+
+## 3. 参考: Newt の構造（調査結果）
+
+一次情報: [Newt公式ドキュメント](https://www.newt.so/docs/quick-start)、
+および Newt CDN API の実測（scripts/export-newt.mjs 作成時）。
+
+- 階層: **スペース（サイト相当）> App（コンテンツのグループ）> モデル（型）> フィールド**
+- CDN API: `https://{spaceUid}.cdn.newt.so/v1/{appUid}/{modelUid}` に
+  スペース単位の CDN API トークンでアクセス。`depth` で参照解決、`order` で整列
+- API は2系統: **CDN API（公開コンテンツ・キャッシュあり）** と
+  **Newt API（下書き含む・非キャッシュ）**
+- コンテンツは `_id` と `_sys.raw.{createdAt, updatedAt, firstPublishedAt, publishedAt}`
+  を持つ（= 下書き/公開ワークフローが前提の設計）
+- 画像はアセットとして独立管理され、フィールドからはアセットIDで参照
+  （depth により `{_id, src, fileName, width, height, altText, ...}` へ解決）
+- スペースにメンバーとロール（+ Appロール）がある
+
+この構造は本プロジェクトのドメインモデルの下敷きとする。
+
+## 4. ドメインモデル
+
+```
+Space（= サイト/組織。テナント境界）
+ ├─ Member（uid + role: owner / editor）
+ ├─ ApiKey（配信用トークン。Phase 3）
+ ├─ Asset（画像などのメディア。スペース内で共有）
+ └─ App（コンテンツのグループ。例: "profile", "blog"）
+     └─ Model（ユーザーが定義するデータ構造）
+         ├─ FieldDef[]（フィールド定義）
+         └─ Content（入稿データ）
+```
+
+- **Space** がテナント境界。権限・アセット・課金（将来）はスペース単位
+- **spaceUid / appUid / modelUid** は Newt と同じく人間可読の識別子。
+  spaceUid はグローバル一意（予約コレクションで担保）、appUid はスペース内一意、
+  modelUid は App 内一意
+- **モデル定義はコードではなく Firestore 上のデータ**。これが v0 からの最大の転換
+
+## 5. Firestore データ設計
+
+```
+spaceUids/{spaceUid}                 … グローバル一意予約 { spaceId }
+spaces/{spaceId}
+  ├─ uid, name, createdAt
+  ├─ members/{uid}                   … { role: 'owner'|'editor', email, invitedBy }
+  ├─ invites/{email}                 … { role, invitedBy }（未登録ユーザー招待）
+  ├─ assets/{assetId}                … ImageAsset メタデータ（Storage 実体への参照）
+  └─ apps/{appId}
+      ├─ uid, name, icon
+      ├─ models/{modelId}
+      │   ├─ uid, label, titleField, defaultOrder
+      │   ├─ fields: FieldDef[]      … v0 と同じ語彙の JSON
+      │   └─ schemaVersion
+      └─ contents/{modelUid}/items/{contentId}
+          … v0 と同じフィールド格納形式（refList=ID配列, image=ImageAsset, _sys）
+```
+
+Storage:
+
+```
+spaces/{spaceId}/assets/{assetId}/{fileName}
+```
+
+設計原則:
+
+- **コンテンツの格納形式は v0 と同一**（refList は ID 配列、画像は ImageAsset
+  オブジェクト、`_sys` は ISO 文字列）。変わるのはパスの前置きだけ。
+  これにより SDK のデコード/深さ解決ロジックがそのまま使える
+- モデル定義ドキュメントの `fields` は v0 の `FieldDef` と同じ JSON 語彙。
+  `packages/schema` は「モデル定義の置き場」から
+  「**FieldDef 型定義 + バリデータ + 並び替え等のインタープリタ**」ライブラリに役割変更
+- フィールドの `uid` は作成後**変更不可**（コンテンツとの整合性のため）。
+  `label` は自由に変更可。型変更は原則禁止（削除→新規作成を案内）。
+  フィールド削除時は既存コンテンツのデータは残置し、表示のみされなくなる（Newt と同様の寛容さ）
+- `refList` の参照先は同一 App 内のモデルに限定（v1。クロスApp参照は将来検討）
+
+## 6. 認証・認可
+
+- 認証: Firebase Auth（Google + メール/パスワード）。誰でもサインアップ可能
+- スペース作成者が `owner`。メンバーは `members/{uid}` ドキュメントで管理
+- ロール（最小2種で開始）:
+  - `owner`: スペース設定・メンバー管理・モデル定義・コンテンツ全操作
+  - `editor`: コンテンツとアセットの CRUD（モデル定義は不可）
+- Firestore rules の骨子:
+
+```
+function member(spaceId) {
+  return get(/databases/$(db)/documents/spaces/$(spaceId)/members/$(request.auth.uid));
+}
+match /spaces/{spaceId}/apps/{appId}/contents/{model}/items/{id} {
+  allow read: if true;                        // Phase 3 までは公開read
+  allow write: if member(spaceId).data.role in ['owner', 'editor'];
+}
+match /spaces/{spaceId}/apps/{appId}/models/{modelId} {
+  allow read: if true;
+  allow write: if member(spaceId).data.role == 'owner';
+}
+```
+
+- rules の `get()` は 1 リクエストあたり課金・回数制限があるため、
+  ホットパス（コンテンツ read）は認可不要（公開）に保つのが第一方針
+- **rules で動的スキーマのバリデーションはしない**（表現力不足）。
+  バリデーションは admin（クライアント）と、必要になれば Cloud Functions で行う。
+  「書けるのは信頼できるメンバーだけ」なので v1 はクライアント検証で十分
+
+## 7. コンテンツ配信（SDK）
+
+```ts
+createClient({
+  projectId: string,
+  spaceUid: string,      // 追加
+  appUid: string,        // v0 では無視していたが意味を持つ
+  host?, ssl?
+})
+client.getContents({ modelUid, query: { order, depth, limit, skip } })
+```
+
+- モデル定義を Firestore から読み（キャッシュ）、その `fields` を使って
+  refList の深さ解決を行う（v0 はコード内スキーマ参照だった部分のみ変更）
+- 互換性: v0 の「spaceUid/appUid なし」呼び出しは deprecated として
+  当面 `yuji/profile` にフォールバックさせ、Portfolio-v2 を壊さない
+- **Phase 3（配信強化）**: 下書き/公開の分離が必要になった時点で
+  - `_sys.status`（draft/published）を導入し、公開 SDK は published のみ返す
+  - 非公開スペース・下書きプレビューには Cloud Functions の API 層 +
+    スペース単位トークン（Newt の CDN API トークン相当）を導入
+  - それまでは「公開read + セキュリティはwrite側のみ」で運用（個人サイト前提）
+
+## 8. 管理UI（admin）の拡張
+
+v0 の「モデル定義→フォーム動的生成」はそのまま活き、上に2層加わる:
+
+1. **スペース/App管理**: スペース作成（spaceUid 予約）、メンバー招待、App 作成
+2. **モデルビルダー**（このプロジェクトの核）:
+   - フィールドタイプのパレットから追加、ドラッグ or 上下ボタンで並び替え
+   - uid（作成時のみ）、label、required、select の options、
+     objectList のサブフィールド、refList の参照先モデルを GUI で設定
+   - titleField / defaultOrder の指定
+   - 既存コンテンツがあるモデルの破壊的変更（uid変更・型変更）はブロック
+3. コンテンツ編集画面は現行 `FieldEditor` 群を流用（スキーマの供給元が
+   `@portfolio-cms/schema` の定数から Firestore 読み込みに変わるだけ）
+
+UI 言語は日本語のまま（将来 i18n するなら文言テーブル化から）。
+
+## 9. パッケージ構成の変更
+
+```
+packages/schema   → 型語彙（FieldDef/FieldType/ImageAsset）+
+                    バリデータ + sortByOrder 等のインタープリタ。
+                    ハードコードの models 配列は「yuji スペースのシードデータ」へ降格
+packages/client   → spaceUid/appUid 対応 + モデル定義のランタイム取得
+admin             → スペース管理・モデルビルダー追加
+scripts           → seed-space.mjs（v0 の12モデル定義と contents/ 既存データを
+                    spaces/yuji/apps/profile/ 配下へ移行するスクリプト）を追加
+functions/        → （Phase 3 で新設）配信API・トークン検証・サーバ側バリデーション
+```
+
+## 10. 段階的ロードマップ
+
+各フェーズ完了時に sasaki.dev が動作していることを受け入れ条件とする。
+
+- **Phase 1: スキーマのデータ化（単一テナントのまま）**
+  - モデル定義を Firestore（`spaces/yuji/apps/profile/models/*`）へ移し、
+    admin/SDK がランタイムに読む構造へ変更
+  - モデルビルダー UI の実装
+  - シード/移行スクリプト、既存データのパス移行
+  - ここまでで「自由なデータ構造」は達成（テナントは1つ）
+- **Phase 2: マルチテナント化**
+  - サインアップ、スペース作成、spaceUid 予約、メンバー招待・ロール
+  - rules の membership ベース化、Storage パスのスペース分離
+  - アセットのメディアライブラリ（スペース内共有・再利用）
+- **Phase 3: 配信の強化**
+  - draft/published ワークフロー、公開SDKの published フィルタ
+  - Cloud Functions 配信API + スペーストークン（非公開コンテンツ用）
+  - キャッシュ戦略（CDN/Hosting rewrite の検討）
+- **Phase 4: 品質向上（必要に応じて）**
+  - リッチテキストエディタ（html フィールドの WYSIWYG 化）
+  - コンテンツのバージョン履歴、単一参照（ref）型、モデルのエクスポート/インポート
+  - Webhook（ビルドトリガー）
+
+## 11. 互換性・移行ポリシー
+
+- コンテンツ格納形式（フィールドの JSON 形状）は**全フェーズで不変**
+- v0 → Phase 1 のパス移行は一度きりのスクリプトで行い、旧パス
+  `contents/{model}/items` は移行確認後に削除
+- Portfolio-v2 の SDK 呼び出しは Phase 1 で `spaceUid/appUid` 明示に更新する
+  （それまでは互換フォールバックで動作）
+- Newt からの他ユーザー移行を見据え、scripts/export-newt.mjs を
+  「任意の space/app/token を引数に取る汎用 Newt インポータ」へ一般化する（Phase 2）
+
+## 12. 未解決の論点（実装時に判断・追記すること)
+
+- spaceUid のグローバル一意予約のトランザクション設計（rules だけで守れるか、
+  Functions を挟むか）
+- Firestore の in-memory ソートの限界値の見極め（1モデル何件まで許容するか。
+  超えたら defaultOrder 用の複合インデックスを動的生成できないため
+  denormalized ソートキー方式を検討）
+- objectList のネスト深度（v1 は1段のみ。Newt は繰り返しフィールドのネストに制限あり）
+- 無料運用の範囲（Firestore/Storage 無料枠と公開readの読み取り課金の試算）
