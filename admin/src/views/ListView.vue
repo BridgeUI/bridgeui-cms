@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { getTitle, sortByOrder } from '@portfolio-cms/schema'
 import { useModels } from '../models'
 import { fetchItems, deleteItem, type ContentItem } from '../content'
 
 const props = defineProps<{ modelUid: string }>()
+const route = useRoute()
 const router = useRouter()
 const store = useModels()
+
+const baseParams = computed(() => ({
+  spaceUid: String(route.params.spaceUid ?? ''),
+  appUid: String(route.params.appUid ?? '')
+}))
 
 const items = ref<ContentItem[]>([])
 const loading = ref(false)
@@ -63,14 +69,24 @@ async function handleDelete(item: ContentItem) {
 }
 
 function goEdit(item: ContentItem) {
-  router.push({ name: 'edit', params: { modelUid: props.modelUid, id: item._id } })
+  router.push({
+    name: 'edit',
+    params: { ...baseParams.value, modelUid: props.modelUid, id: item._id }
+  })
 }
 
 function goNew() {
-  router.push({ name: 'create', params: { modelUid: props.modelUid } })
+  router.push({
+    name: 'create',
+    params: { ...baseParams.value, modelUid: props.modelUid }
+  })
 }
 
-watch(() => props.modelUid, load, { immediate: true })
+watch(
+  () => [props.modelUid, route.params.spaceUid, route.params.appUid],
+  load,
+  { immediate: true }
+)
 </script>
 
 <template>

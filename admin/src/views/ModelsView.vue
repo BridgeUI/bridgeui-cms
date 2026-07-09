@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useModels, type ModelRecord } from '../models'
 
+const route = useRoute()
 const router = useRouter()
 const store = useModels()
+
+const baseParams = computed(() => ({
+  spaceUid: String(route.params.spaceUid ?? ''),
+  appUid: String(route.params.appUid ?? '')
+}))
 
 const counts = ref<Record<string, number | null>>({})
 const error = ref('')
@@ -29,12 +35,24 @@ onMounted(async () => {
   await loadCounts()
 })
 
+// スペース/App 切替時に読み直す
+watch(
+  () => [route.params.spaceUid, route.params.appUid],
+  async () => {
+    await store.ensureLoaded()
+    await loadCounts()
+  }
+)
+
 function goEdit(record: ModelRecord) {
-  router.push({ name: 'model-edit', params: { modelUid: record.def.uid } })
+  router.push({
+    name: 'model-edit',
+    params: { ...baseParams.value, modelUid: record.def.uid }
+  })
 }
 
 function goNew() {
-  router.push({ name: 'model-new' })
+  router.push({ name: 'model-new', params: baseParams.value })
 }
 
 async function handleDelete(record: ModelRecord) {

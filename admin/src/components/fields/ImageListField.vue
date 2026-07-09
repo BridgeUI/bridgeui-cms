@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { ImageAsset } from '@portfolio-cms/schema'
-import { uploadImage } from '../../content'
+import { uploadImage } from '../../assets'
+import AssetPicker from '../AssetPicker.vue'
 
 const props = defineProps<{ modelValue: ImageAsset[] | null }>()
 const emit = defineEmits<{ 'update:modelValue': [ImageAsset[]] }>()
@@ -9,6 +10,7 @@ const emit = defineEmits<{ 'update:modelValue': [ImageAsset[]] }>()
 const uploading = ref(false)
 const error = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
+const pickerOpen = ref(false)
 
 function list(): ImageAsset[] {
   return props.modelValue ? [...props.modelValue] : []
@@ -32,6 +34,11 @@ async function onFiles(e: Event) {
     uploading.value = false
     if (inputRef.value) inputRef.value.value = ''
   }
+}
+
+function onPick(asset: ImageAsset) {
+  pickerOpen.value = false
+  emit('update:modelValue', [...list(), asset])
 }
 
 function updateAlt(index: number, value: string) {
@@ -60,7 +67,7 @@ function move(index: number, dir: -1 | 1) {
     <ul class="mb-2 space-y-2">
       <li
         v-for="(img, index) in list()"
-        :key="img._id"
+        :key="`${img._id}-${index}`"
         class="flex items-start gap-3 rounded border border-slate-200 p-2"
       >
         <img
@@ -114,8 +121,13 @@ function move(index: number, dir: -1 | 1) {
           @change="onFiles"
         />
       </label>
+      <button type="button" class="btn-secondary" @click="pickerOpen = true">
+        ライブラリから選択
+      </button>
       <span v-if="uploading" class="text-xs text-slate-500">アップロード中...</span>
     </div>
     <p v-if="error" class="mt-1 text-xs text-red-600">{{ error }}</p>
+
+    <AssetPicker v-if="pickerOpen" @select="onPick" @close="pickerOpen = false" />
   </div>
 </template>

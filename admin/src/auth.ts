@@ -1,6 +1,8 @@
 import { ref, readonly } from 'vue'
 import {
   GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithCredential,
   signOut as fbSignOut,
@@ -17,10 +19,46 @@ onAuthStateChanged(auth, (user) => {
   authReady.value = true
 })
 
+/** Firebase Auth のエラーコードを日本語メッセージへ */
+export function authErrorMessage(e: unknown): string {
+  const code =
+    typeof e === 'object' && e !== null && 'code' in e
+      ? String((e as { code: unknown }).code)
+      : ''
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'このメールアドレスは既に登録されています。ログインしてください'
+    case 'auth/invalid-email':
+      return 'メールアドレスの形式が正しくありません'
+    case 'auth/weak-password':
+      return 'パスワードは6文字以上にしてください'
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'メールアドレスまたはパスワードが正しくありません'
+    case 'auth/too-many-requests':
+      return '試行回数が多すぎます。しばらく待ってからやり直してください'
+    case 'auth/popup-closed-by-user':
+      return 'サインインがキャンセルされました'
+    default:
+      return e instanceof Error ? e.message : 'サインインに失敗しました'
+  }
+}
+
 export function useAuth() {
-  const signIn = async (): Promise<void> => {
+  const signInWithGoogle = async (): Promise<void> => {
     const provider = new GoogleAuthProvider()
     await signInWithPopup(auth, provider)
+  }
+
+  /** メール/パスワードでサインアップ（誰でも登録可能。DESIGN.md §6） */
+  const signUpWithEmail = async (email: string, password: string): Promise<void> => {
+    await createUserWithEmailAndPassword(auth, email, password)
+  }
+
+  /** メール/パスワードでログイン */
+  const signInWithEmail = async (email: string, password: string): Promise<void> => {
+    await signInWithEmailAndPassword(auth, email, password)
   }
 
   /**
@@ -43,7 +81,9 @@ export function useAuth() {
   return {
     user: readonly(currentUser),
     authReady: readonly(authReady),
-    signIn,
+    signInWithGoogle,
+    signUpWithEmail,
+    signInWithEmail,
     signInAsTestUser,
     signOut
   }

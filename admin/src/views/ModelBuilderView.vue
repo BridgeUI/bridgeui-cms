@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   FIELD_TYPES,
   OBJECT_LIST_SUBFIELD_TYPES,
@@ -10,8 +10,14 @@ import {
 import { useModels } from '../models'
 
 const props = defineProps<{ modelUid?: string }>()
+const route = useRoute()
 const router = useRouter()
 const store = useModels()
+
+const baseParams = computed(() => ({
+  spaceUid: String(route.params.spaceUid ?? ''),
+  appUid: String(route.params.appUid ?? '')
+}))
 
 const isNew = computed(() => !props.modelUid)
 
@@ -335,7 +341,10 @@ async function save() {
     success.value = '保存しました'
     if (isNew.value) {
       pendingSuccess = '保存しました'
-      router.replace({ name: 'model-edit', params: { modelUid: record.def.uid } })
+      router.replace({
+        name: 'model-edit',
+        params: { ...baseParams.value, modelUid: record.def.uid }
+      })
     } else {
       // 保存済み状態を反映（新規追加フィールドの uid・型をロック）
       fields.value = record.def.fields.map(toEditableField)
@@ -349,7 +358,7 @@ async function save() {
 }
 
 function back() {
-  router.push({ name: 'models' })
+  router.push({ name: 'models', params: baseParams.value })
 }
 </script>
 

@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { useModels } from '../models'
 
+const route = useRoute()
 const store = useModels()
+
+const baseParams = computed(() => ({
+  spaceUid: String(route.params.spaceUid ?? ''),
+  appUid: String(route.params.appUid ?? '')
+}))
 
 onMounted(() => {
   store.ensureLoaded()
@@ -38,7 +45,7 @@ onMounted(() => {
         <RouterLink
           v-for="model in store.models.value"
           :key="model.uid"
-          :to="{ name: 'list', params: { modelUid: model.uid } }"
+          :to="{ name: 'list', params: { ...baseParams, modelUid: model.uid } }"
           class="rounded-lg border border-slate-200 bg-white p-4 text-sm font-medium text-slate-700 shadow-sm hover:border-indigo-300 hover:text-indigo-700"
         >
           {{ model.label }}

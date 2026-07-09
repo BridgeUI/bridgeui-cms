@@ -7,14 +7,9 @@ import {
   deleteDoc,
   type CollectionReference
 } from 'firebase/firestore'
-import {
-  ref as storageRef,
-  uploadBytes,
-  getDownloadURL
-} from 'firebase/storage'
-import { db, storage } from './firebase'
-import { resolveSpace } from './space'
-import type { ContentSys, ImageAsset } from '@portfolio-cms/schema'
+import { db } from './firebase'
+import { currentContext } from './space'
+import type { ContentSys } from '@portfolio-cms/schema'
 
 export interface ContentItem {
   _id: string
@@ -25,9 +20,10 @@ export interface ContentItem {
 /**
  * コンテンツは新レイアウト spaces/{spaceId}/apps/{appId}/contents/{modelUid}/items
  * に格納される（DESIGN.md §5。フィールドの格納形式は v0 と同一）。
+ * スペース/App は現在のルート（space.ts の currentContext）から解決する。
  */
 async function itemsCollection(modelUid: string): Promise<CollectionReference> {
-  const { spaceId, appId } = await resolveSpace()
+  const { spaceId, appId } = await currentContext()
   return collection(
     db,
     'spaces',
@@ -98,57 +94,4 @@ export async function saveItem(
 
 export async function deleteItem(modelUid: string, id: string): Promise<void> {
   await deleteDoc(doc(await itemsCollection(modelUid), id))
-}
-
-/** Read intrinsic dimensions of an image file in the browser. */
-function readImageSize(
-  file: File
-): Promise<{ width: number | null; height: number | null }> {
-  return new Promise((resolve) => {
-    if (!file.type.startsWith('image/')) {
-      resolve({ width: null, height: null })
-      return
-    }
-    const url = URL.createObjectURL(file)
-    const img = new Image()
-    img.onload = () => {
-      URL.revokeObjectURL(url)
-      resolve({ width: img.naturalWidth, height: img.naturalHeight })
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      resolve({ width: null, height: null })
-    }
-    img.src = url
-  })
-}
-
-/**
- * Upload a file to `assets/{uuid}/{fileName}` and return an ImageAsset.
- *
- * Storage パスは当面 v0 のまま（スペース分離は Phase 2）。
- * メタデータは spaces/{spaceId}/assets/{assetId} にも書く（DESIGN.md §5）。
- */
-export async function uploadImage(file: File): Promise<ImageAsset> {
-  const uuid = crypto.randomUUID()
-  const path = `assets/${uuid}/${file.name}`
-  const { width, height } = await readImageSize(file)
-  const ref = storageRef(storage, path)
-  await uploadBytes(ref, file, { contentType: file.type })
-  const src = await getDownloadURL(ref)
-  const asset: ImageAsset = {
-    _id: uuid,
-    src,
-    fileName: file.name,
-    fileType: file.type,
-    width,
-    height,
-    altText: ''
-  }
-
-  // アセットメタデータ（seed-space.mjs と同じく ImageAsset をそのまま格納）
-  const { spaceId } = await resolveSpace()
-  await setDoc(doc(db, 'spaces', spaceId, 'assets', uuid), asset)
-
-  return asset
 }

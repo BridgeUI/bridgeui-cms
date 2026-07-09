@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { defaultFieldValue, validateContent } from '@portfolio-cms/schema'
 import { useModels } from '../models'
 import { fetchItem, saveItem } from '../content'
 import FieldEditor from '../components/FieldEditor.vue'
 
 const props = defineProps<{ modelUid: string; id?: string }>()
+const route = useRoute()
 const router = useRouter()
 const store = useModels()
+
+const baseParams = computed(() => ({
+  spaceUid: String(route.params.spaceUid ?? ''),
+  appUid: String(route.params.appUid ?? '')
+}))
 
 const model = computed(() => store.getModel(props.modelUid))
 const isNew = computed(() => !props.id)
@@ -106,7 +112,7 @@ async function save() {
     if (isNew.value) {
       router.replace({
         name: 'edit',
-        params: { modelUid: props.modelUid, id: res.id }
+        params: { ...baseParams.value, modelUid: props.modelUid, id: res.id }
       })
     }
   } catch (e) {
@@ -117,11 +123,14 @@ async function save() {
 }
 
 function back() {
-  router.push({ name: 'list', params: { modelUid: props.modelUid } })
+  router.push({
+    name: 'list',
+    params: { ...baseParams.value, modelUid: props.modelUid }
+  })
 }
 
 watch(
-  () => [props.modelUid, props.id],
+  () => [props.modelUid, props.id, route.params.spaceUid, route.params.appUid],
   () => load(),
   { immediate: true }
 )

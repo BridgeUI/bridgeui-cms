@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { ImageAsset } from '@portfolio-cms/schema'
-import { uploadImage } from '../../content'
+import { uploadImage } from '../../assets'
+import AssetPicker from '../AssetPicker.vue'
 
 const props = defineProps<{ modelValue: ImageAsset | null }>()
 const emit = defineEmits<{ 'update:modelValue': [ImageAsset | null] }>()
@@ -9,6 +10,7 @@ const emit = defineEmits<{ 'update:modelValue': [ImageAsset | null] }>()
 const uploading = ref(false)
 const error = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
+const pickerOpen = ref(false)
 
 async function onFile(e: Event) {
   const target = e.target as HTMLInputElement
@@ -27,6 +29,11 @@ async function onFile(e: Event) {
     uploading.value = false
     if (inputRef.value) inputRef.value.value = ''
   }
+}
+
+function onPick(asset: ImageAsset) {
+  pickerOpen.value = false
+  emit('update:modelValue', asset)
 }
 
 function updateAlt(e: Event) {
@@ -74,11 +81,16 @@ function remove() {
           @change="onFile"
         />
       </label>
+      <button type="button" class="btn-secondary" @click="pickerOpen = true">
+        ライブラリから選択
+      </button>
       <button v-if="modelValue" type="button" class="btn-danger" @click="remove">
         削除
       </button>
       <span v-if="uploading" class="text-xs text-slate-500">アップロード中...</span>
     </div>
     <p v-if="error" class="mt-1 text-xs text-red-600">{{ error }}</p>
+
+    <AssetPicker v-if="pickerOpen" @select="onPick" @close="pickerOpen = false" />
   </div>
 </template>

@@ -1,17 +1,29 @@
 rules_version = '2';
+
+// Phase 2: アセット実体はスペース配下 spaces/{spaceId}/assets/{assetId}/{fileName}
+// に置き、書き込みは Firestore の membership（owner / editor）で保護する
+// （cross-service の firestore.get()。DESIGN.md §6, §12）。
 service firebase.storage {
   match /b/{bucket}/o {
-    function isAdmin() {
+    function canEdit(spaceId) {
       return request.auth != null
-        && request.auth.token.email in [
-          'yuji@bridgeui.co'
-        ];
+        && firestore.get(/databases/(default)/documents/spaces/$(spaceId)/members/$(request.auth.uid)).data.role
+            in ['owner', 'editor'];
     }
 
-    match /assets/{allPaths=**} {
-      // Public image delivery
+    // 新パス: スペース分離されたアセット
+    match /spaces/{spaceId}/assets/{assetId}/{fileName} {
+      // 公開画像配信
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if canEdit(spaceId)
+        && request.resource.size < 20 * 1024 * 1024;
+      allow delete: if canEdit(spaceId);
+    }
+
+    // v0 レガシーパス: 実体の移行（scripts/migrate-assets.mjs）が完了するまで
+    // read のみ残す（write は Phase 2 で廃止）
+    match /assets/{allPaths=**} {
+      allow read: if true;
     }
   }
 }

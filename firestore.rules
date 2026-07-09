@@ -1,19 +1,177 @@
 rules_version = '2';
+
+// Phase 2: membership ベースの認可（DESIGN.md §6, §12）。
+//
+// 方針:
+//  - コンテンツ・モデル・App・スペース・アセットメタデータの read は公開
+//    （Phase 3 の draft/published 分離まで。ホットパスに get() を入れない）
+//  - write はすべて members/{uid} の role による（owner / editor）
+//  - スペース作成は「クライアントの batched write + getAfter() で
+//    予約(spaceUids)・本体(spaces)・owner member の同時作成を強制」する
+//  - 動的スキーマのバリデーションは rules ではなく admin クライアントで行う
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Admin accounts allowed to write content.
-    // Add / change Google account emails here and redeploy rules.
-    function isAdmin() {
-      return request.auth != null
-        && request.auth.token.email in [
-          'yuji@bridgeui.co'
-        ];
+
+    // ---------------------------------------------------------------------
+    // helpers
+    // ---------------------------------------------------------------------
+    function signedIn() {
+      return request.auth != null;
     }
 
-    match /contents/{model}/items/{id} {
-      // Public headless-CMS read (the portfolio site fetches anonymously)
+    // 呼び出し元の member ドキュメント（存在しなければ get() が失敗し deny になる）
+    function memberRole(spaceId) {
+      return get(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function isOwner(spaceId) {
+      return signedIn() && memberRole(spaceId) == 'owner';
+    }
+
+    // コンテンツ・アセットを書ける role（owner / editor）
+    function canEdit(spaceId) {
+      return signedIn() && memberRole(spaceId) in ['owner', 'editor'];
+    }
+
+    // ---------------------------------------------------------------------
+    // spaceUids/{spaceUid} — spaceUid のグローバル一意予約（DESIGN.md §5）
+    //
+    // 予約は「スペース本体 + owner member と同一バッチでのみ」作成できる:
+    //  - create のみ許可（既存予約の上書き = update は常に deny → 横取り不可）
+    //  - getAfter() でバッチ後の spaces/{spaceId}.uid が予約 uid と一致すること、
+    //    かつ作成者自身が owner member になることを強制
+    //  - 既存スペースを指す予約（別名の付け替え）は !exists() で拒否
+    // ---------------------------------------------------------------------
+    match /spaceUids/{spaceUid} {
+      // uid → spaceId の解決は公開（admin / SDK が匿名で解決する）
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && spaceUid.matches('^[a-z][a-z0-9-]{0,62}$')
+        && request.resource.data.keys().hasOnly(['spaceId'])
+        && request.resource.data.spaceId is string
+        && !exists(/databases/$(database)/documents/spaces/$(request.resource.data.spaceId))
+        && getAfter(/databases/$(database)/documents/spaces/$(request.resource.data.spaceId)).data.uid == spaceUid
+        && getAfter(/databases/$(database)/documents/spaces/$(request.resource.data.spaceId)/members/$(request.auth.uid)).data.role == 'owner';
+      allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // spaces/{spaceId}
+    // ---------------------------------------------------------------------
+    match /spaces/{spaceId} {
       allow read: if true;
-      allow write: if isAdmin();
+      // 作成は spaceUids 予約 + owner member と同一バッチでのみ成立する
+      allow create: if signedIn()
+        && request.resource.data.uid is string
+        && getAfter(/databases/$(database)/documents/spaceUids/$(request.resource.data.uid)).data.spaceId == spaceId
+        && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid)).data.role == 'owner';
+      // uid は変更不可（予約との整合を守る）
+      allow update: if isOwner(spaceId)
+        && request.resource.data.uid == resource.data.uid;
+      allow delete: if false;
+
+      // -------------------------------------------------------------------
+      // members/{uid} — role: 'owner' | 'editor'
+      // -------------------------------------------------------------------
+      match /members/{memberUid} {
+        // 本人 or owner のみ read
+        allow read: if signedIn()
+          && (request.auth.uid == memberUid || isOwner(spaceId));
+        allow create: if signedIn() && (
+          // (a) スペース作成バッチ: まだ存在しないスペースに自分を owner として追加
+          //     （スペース本体が同一バッチで作られることを getAfter で確認）
+          (request.auth.uid == memberUid
+            && request.resource.data.role == 'owner'
+            && request.resource.data.uid == request.auth.uid
+            && !exists(/databases/$(database)/documents/spaces/$(spaceId))
+            && getAfter(/databases/$(database)/documents/spaces/$(spaceId)).data.uid is string)
+          // (b) 招待受諾: 自分宛 invite（doc id = token.email）の role でのみ参加できる
+          || (request.auth.uid == memberUid
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.email == request.auth.token.email
+            && request.resource.data.role
+                == get(/databases/$(database)/documents/spaces/$(spaceId)/invites/$(request.auth.token.email)).data.role)
+          // (c) owner による直接追加
+          || isOwner(spaceId)
+        );
+        // owner はロール変更等が可能。本人は uid / email の自己修復のみ可
+        // （Phase 1 の seed が書いた member doc には uid フィールドがないため）
+        allow update: if isOwner(spaceId)
+          || (signedIn() && request.auth.uid == memberUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'email'])
+            && request.resource.data.uid == request.auth.uid);
+        // owner による削除、または本人の退出
+        allow delete: if isOwner(spaceId)
+          || (signedIn() && request.auth.uid == memberUid);
+      }
+
+      // -------------------------------------------------------------------
+      // invites/{email} — メール招待（doc id = 招待先メールアドレス小文字）
+      // -------------------------------------------------------------------
+      match /invites/{email} {
+        // owner（管理）または招待された本人（token.email 一致）のみ
+        allow read: if isOwner(spaceId)
+          || (signedIn() && request.auth.token.email == email);
+        allow create, update: if isOwner(spaceId)
+          && request.resource.data.email == email
+          && request.resource.data.role in ['owner', 'editor'];
+        // owner の取り消し、または本人の受諾/辞退（受諾バッチで delete される）
+        allow delete: if isOwner(spaceId)
+          || (signedIn() && request.auth.token.email == email);
+      }
+
+      // -------------------------------------------------------------------
+      // assets/{assetId} — ImageAsset メタデータ（実体は Storage）
+      // -------------------------------------------------------------------
+      match /assets/{assetId} {
+        // src は公開配信される画像 URL なのでメタデータも公開 read
+        allow read: if true;
+        allow write: if canEdit(spaceId);
+      }
+
+      // -------------------------------------------------------------------
+      // apps/{appId}
+      // -------------------------------------------------------------------
+      match /apps/{appId} {
+        allow read: if true;
+        allow write: if isOwner(spaceId);
+
+        // モデル定義: owner のみ
+        match /models/{modelId} {
+          allow read: if true;
+          allow write: if isOwner(spaceId);
+        }
+
+        // コンテンツ: read は公開（ホットパス。get() を入れない）、
+        // write は owner / editor
+        match /contents/{modelUid}/items/{itemId} {
+          allow read: if true;
+          allow write: if canEdit(spaceId);
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // collectionGroup ディスカバリ（DESIGN.md §12）
+    //  - 自分が member のスペース一覧: members で uid == 自分
+    //  - 自分宛の招待: invites で email == token.email
+    // クエリは必ず該当フィールドの等価フィルタ付きで発行すること
+    // （フィルタなしの collectionGroup クエリはこのルールを満たせず deny）
+    // ---------------------------------------------------------------------
+    match /{path=**}/members/{memberUid} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+    match /{path=**}/invites/{email} {
+      allow read: if signedIn() && resource.data.email == request.auth.token.email;
+    }
+
+    // ---------------------------------------------------------------------
+    // v0 レガシーパス: Portfolio-v2 の新レイアウト移行が完了するまで
+    // read のみ残す（write は Phase 2 で廃止）
+    // ---------------------------------------------------------------------
+    match /contents/{model}/items/{id} {
+      allow read: if true;
     }
   }
 }

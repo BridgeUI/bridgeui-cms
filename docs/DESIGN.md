@@ -246,3 +246,68 @@ functions/        → （Phase 3 で新設）配信API・トークン検証・�
   denormalized ソートキー方式を検討）
 - objectList のネスト深度（v1 は1段のみ。Newt は繰り返しフィールドのネストに制限あり）
 - 無料運用の範囲（Firestore/Storage 無料枠と公開readの読み取り課金の試算）
+
+### Phase 2 実装での決着（2026-07-10 追記）
+
+以下は Phase 2 のマルチテナント化を実装し、エミュレータ（本物の firestore.rules /
+storage.rules をロード）で攻撃ケースを検証したうえで確定した結論。
+
+**1. spaceUid のグローバル一意予約は Functions なしで rules だけで守れる（結論: クライアント batched write + getAfter）**
+
+- 方式: 「`spaceUids/{spaceUid}` 予約 + `spaces/{spaceId}` 本体 + `members/{uid}`（owner）」
+  をクライアントが**1つの batched write**で書く。rules は次で三点セットの同時成立を強制する:
+  - `spaceUids/{spaceUid}`: `create` のみ許可（`update`/`delete` は常に deny なので既存予約の**横取り不可**）。
+    `getAfter()` でバッチ後の `spaces/{spaceId}.uid == spaceUid` と、作成者自身が
+    `members/{uid}.role == 'owner'` になることを確認。`!exists(spaces/{spaceId})` で
+    既存スペースを指す予約（付け替え）を拒否。`spaceUid` は正規表現で形式も検証。
+  - `spaces/{spaceId}` の `create`: `getAfter(spaceUids/{uid}).spaceId == spaceId` かつ
+    owner member 同時作成を確認。`uid` は `update` で変更不可。
+  - `members/{uid}` の `create`: (a) スペース作成バッチ（自分を owner、`spaces` が同バッチで
+    生成されることを getAfter で確認）、(b) 招待受諾（後述）、(c) owner による追加、のみ許可。
+- 検証結果（`scripts` 相当の REST 攻撃 21 ケース、全 PASS）: 既存 uid の予約横取り（create/update）、
+  他人の spaceId を指す予約（単独・偽 owner 同梱バッチとも）、非メンバーの owner member 自己作成、
+  editor の自己昇格、予約のみ/スペースのみの片側バッチ — すべて deny。正規の三点セットバッチのみ allow。
+- **Functions は不要**。予約の一意性は Firestore の「`create` は既存ドキュメントに対して失敗する」
+  性質と `getAfter()` の相互参照だけで担保できた。二重予約のレースは、負けた側の batched write が
+  `create` 失敗（permission-denied ではなく already-exists 相当）になり原子的に巻き戻る。
+  admin は事前に `spaceUids/{uid}` の存在チェックもするが、これは UX 用でセキュリティ境界は rules 側。
+
+**2. 招待の発見方法（結論: `invites/{email}` + collectionGroup クエリ + token.email 一致 rules）**
+
+- スペースの owner が `spaces/{spaceId}/invites/{email}`（doc id = 招待先メール小文字）を作成。
+  表示用に `spaceUid` / `spaceName` を非正規化して持たせる。
+- 招待された側はログイン後、`collectionGroup('invites')` を `where('email','==', token.email)` で
+  引いて自分宛招待を発見する。rules は collectionGroup パスに対し
+  `resource.data.email == request.auth.token.email` の場合のみ read を許可（他人宛は読めない）。
+- 受諾は「`members/{uid}` 作成 + `invites/{email}` 削除」を**1バッチ**で。member 作成の rules は
+  `request.resource.data.role == get(invites/{token.email}).data.role` を要求するため、
+  **招待された role を超えた参加（editor 招待で owner 参加）は deny**。
+- collectionGroup クエリ用に `firestore.indexes.json` に `members.uid` と `invites.email` の
+  COLLECTION_GROUP スコープ単一フィールドインデックスを追加（同名の COLLECTION スコープと衝突するため
+  fieldOverrides で明示。エミュレータは未指定でも動くが本番デプロイに必要）。
+- **シード済みスペースの member doc に `uid` が無い問題**: Phase 1 の seed-space.mjs が書いた
+  owner member には `uid` フィールドが無く collectionGroup に載らない。admin は SpaceLayout で
+  スペースに入ったとき、自分の member doc に `uid` が欠けていれば本人権限で `{uid, email}` を
+  merge 書き込みして**自己修復**する（rules は本人による uid/email のみの更新を許可）。修復後は
+  スペース一覧のキャッシュを破棄して再取得する。初回だけは owner が既知の URL
+  （`/s/{spaceUid}`）へ直接アクセスする必要がある。
+
+**3. Storage rules は cross-service `firestore.get()` で membership 保護（結論: 動作確認済み）**
+
+- 新パス `spaces/{spaceId}/assets/{assetId}/{fileName}` の write は
+  `firestore.get(/databases/(default)/documents/spaces/$(spaceId)/members/$(uid)).data.role in ['owner','editor']`
+  で保護。read は公開（画像配信）。サイズ上限 20MB。
+- エミュレータで検証: 非メンバーの upload=403、owner の upload=200、匿名 read=200、匿名 write=403。
+  cross-service get は Storage エミュレータ→Firestore エミュレータ間でも機能する。
+- 旧パス `assets/**` は read のみ許可に縮退（`scripts/migrate-assets.mjs` の実体移行が済むまで残す）。
+- **ホットパス（コンテンツ公開 read）には認可 get() を入れていない**（DESIGN §6 の方針を維持）。
+  get() を消費するのは write と Storage の書き込みのみ。
+
+**4. rules 全体構成（firestore.rules）**
+
+- ヘルパ: `memberRole(spaceId)`（member doc の get）、`isOwner` / `canEdit`。
+- 公開 read: `spaces` / `apps` / `models` / `contents/**/items` / `assets`（メタデータ）/ `spaceUids`。
+- write: コンテンツ・アセットは `canEdit`（owner/editor）、モデル・App・スペース設定は `isOwner`。
+- members: read は本人 or owner。invites: read は owner or 本人（token.email）。
+- 旧 `contents/{model}/items` は read のみ残置（Portfolio-v2 移行完了まで）、write ルールは撤去。
+  メール直書きの isAdmin は廃止。

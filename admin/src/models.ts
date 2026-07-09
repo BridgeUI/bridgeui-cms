@@ -22,7 +22,7 @@ import {
   type ModelDef
 } from '@portfolio-cms/schema'
 import { db } from './firebase'
-import { resolveSpace } from './space'
+import { currentContext, currentContextKey } from './space'
 
 export interface ModelRecord {
   /** Firestore ドキュメント ID（uid とは別の自動生成 ID） */
@@ -38,13 +38,16 @@ const error = ref('')
 const warnings = ref<string[]>([])
 
 let inflight: Promise<void> | null = null
+/** どのスペース/App のモデルを読み込んだか（切替時に読み直す） */
+let loadedKey = ''
 
 async function modelsCollection() {
-  const { spaceId, appId } = await resolveSpace()
+  const { spaceId, appId } = await currentContext()
   return collection(db, 'spaces', spaceId, 'apps', appId, 'models')
 }
 
 async function doLoad(): Promise<void> {
+  const key = currentContextKey()
   loading.value = true
   error.value = ''
   try {
@@ -65,16 +68,22 @@ async function doLoad(): Promise<void> {
     records.value = next
     warnings.value = warn
     loaded.value = true
+    loadedKey = key
   } catch (e) {
+    records.value = []
+    loaded.value = false
     error.value = e instanceof Error ? e.message : 'モデル定義の読み込みに失敗しました'
   } finally {
     loading.value = false
   }
 }
 
-/** 一覧を（未取得なら）取得する。並行呼び出しは1リクエストに合流する。 */
+/**
+ * 一覧を（未取得なら）取得する。並行呼び出しは1リクエストに合流する。
+ * スペース/App が切り替わっていた場合は読み直す。
+ */
 function ensureLoaded(): Promise<void> {
-  if (loaded.value) return Promise.resolve()
+  if (loaded.value && loadedKey === currentContextKey()) return Promise.resolve()
   return reload()
 }
 
@@ -129,7 +138,7 @@ async function deleteModel(docId: string): Promise<void> {
 
 /** モデルのコンテンツ件数を数える（破壊的変更ブロック・削除可否の判定用）。 */
 async function countContents(modelUid: string): Promise<number> {
-  const { spaceId, appId } = await resolveSpace()
+  const { spaceId, appId } = await currentContext()
   const col = collection(
     db,
     'spaces',

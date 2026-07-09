@@ -181,6 +181,51 @@ npm run seed:space -w scripts -- --owner-email you@example.com
    メタデータを書く（`src` はそのまま。Storage 実体 `assets/{assetId}/{fileName}` の
    スペース配下への移動は Phase 2）
 
+## 3.5. アセット実体のスペース配下への移行（migrate-assets.mjs, Phase 2）
+
+Phase 1 では Storage 実体は v0 パス `assets/{assetId}/{fileName}` のままだった。
+Phase 2 で Storage をスペース分離するため、実体を
+`spaces/{spaceId}/assets/{assetId}/{fileName}` へコピーし、アセットメタデータの
+`src` / `path` と、**全コンテンツ内に埋め込まれた ImageAsset の `src`** を新 URL へ
+書き換える。
+
+```bash
+# ドライラン（何も書き込まず、コピー予定・書き換え件数だけ表示）
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
+FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 \
+node scripts/migrate-assets.mjs --dry-run
+
+# 本実行
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
+FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 \
+node scripts/migrate-assets.mjs
+```
+
+| 引数 | 既定値 | 説明 |
+|---|---|---|
+| `--space-uid <uid>` | `yuji` | 対象スペース uid（`spaceUids/{uid}` から spaceId を解決） |
+| `--dry-run` | オフ | 書き込まず、コピー対象と content 書き換え件数を表示するだけ |
+| `--delete-old` | オフ | 新パスへのコピーが存在することを確認した**後で**、v0 実体 `assets/{assetId}/{fileName}` を削除（オプトイン） |
+
+処理内容（**冪等** — 再実行しても二重コピー・二重書き換えは起きない）:
+
+1. `spaces/{spaceId}/assets/*` を走査。`path`（無ければ `src` から導出）が v0 パス
+   `assets/...` を指すアセットについて、Storage 実体をサーバサイドコピーで新パスへ複製
+   （コピー先が既に存在すればスキップ）。
+2. アセットメタデータの `src` を新 URL に、`path` を新パスに更新。
+3. スペース配下の全 App の全コンテンツ（`apps/*/contents/*/items/*`）を**再帰的に走査**し、
+   `_id` が一致する ImageAsset の `src` を新 URL に書き換える（image / imageList だけでなく、
+   ネストした形状も辿るのでモデル定義に依存しない）。既に新 URL の場合は書き換えない。
+
+`--delete-old` は新パスの存在を確認したアセットについてのみ旧実体を削除する。
+旧パス `assets/**` は `storage.rules` で read のみ許可のまま残るため、削除前でも
+新旧どちらの URL からも画像は読める（移行の安全余裕）。
+
+**エミュレータ検証結果（2026-07-10）**: yuji スペース（12 アセット）で実体コピー 12 件、
+content の `src` 書き換え 12 件（178 ドキュメント中）を確認。2 回目実行は
+「copied 0 / already migrated 12 / rewrote 0」で冪等。新パスの画像は匿名 read でき、
+admin の Work 一覧・編集画面でも新 URL で表示される。
+
 ## 4. 移行フロー全体のリハーサル（エミュレータ）
 
 本番投入前に必ずエミュレータで全フローを通す。
