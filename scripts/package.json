@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "export:newt": "node export-newt.mjs",
-    "import:firebase": "node import-firebase.mjs"
+    "import:firebase": "node import-firebase.mjs",
+    "seed:space": "node seed-space.mjs"
   },
   "dependencies": {
     "firebase-admin": "^12.6.0"

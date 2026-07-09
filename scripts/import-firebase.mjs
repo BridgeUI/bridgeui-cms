@@ -18,16 +18,37 @@
  *  - Production: GOOGLE_APPLICATION_CREDENTIALS (service account) or
  *    `gcloud auth application-default login` (ADC).
  *
- * Usage: npm run import:firebase -w scripts
+ * The model list (and the field defs needed to find image/imageList values)
+ * comes from the export's manifest.json when present; older manifests without
+ * field defs fall back to the yuji seed models in @portfolio-cms/schema.
+ *
+ * NOTE: this writes to the v0 layout (contents/{modelUid}/items). For the new
+ * spaces/{spaceId}/apps/{appId}/... layout (DESIGN.md §5), run this first and
+ * then seed-space.mjs (two-stage flow, see README.md).
+ *
+ * Usage: npm run import:firebase -w scripts [-- --export-dir <dir>]
  */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { parseArgs } from 'node:util'
 import admin from 'firebase-admin'
-import { models } from '@portfolio-cms/schema'
+import { yujiProfileSeedModels, findModel } from '@portfolio-cms/schema'
 import { withRetry, runWithConcurrency } from './lib/http.mjs'
-import { EXPORT_DIR, MANIFEST_PATH, modelJsonPath, assetPath } from './lib/paths.mjs'
+import { makePaths, DEFAULT_EXPORT_DIR } from './lib/paths.mjs'
 import { collectAssets } from './lib/assets.mjs'
+
+const { values: cliValues } = parseArgs({
+  options: {
+    'export-dir': { type: 'string' },
+    help: { type: 'boolean', short: 'h' }
+  }
+})
+if (cliValues.help) {
+  console.log(`Usage: node import-firebase.mjs [--export-dir <dir>]\nDefault export dir: ${DEFAULT_EXPORT_DIR}`)
+  process.exit(0)
+}
+const paths = makePaths(cliValues['export-dir'] || DEFAULT_EXPORT_DIR)
 
 const UPLOAD_CONCURRENCY = 5
 const FIRESTORE_BATCH_CHUNK = 400
@@ -104,16 +125,28 @@ async function fileExists(p) {
 async function loadExport() {
   let manifest
   try {
-    manifest = JSON.parse(await fs.readFile(MANIFEST_PATH, 'utf8'))
+    manifest = JSON.parse(await fs.readFile(paths.MANIFEST_PATH, 'utf8'))
   } catch (err) {
     throw new Error(
-      `Could not read ${MANIFEST_PATH}. Run "npm run export:newt -w scripts" first. (${err.message})`
+      `Could not read ${paths.MANIFEST_PATH}. Run "npm run export:newt -w scripts" first. (${err.message})`
     )
   }
 
+  // Model list comes from the manifest. Field defs (needed to locate
+  // image/imageList values) are taken from the manifest when the export wrote
+  // them; older manifests fall back to the yuji seed models.
+  const models = Object.entries(manifest.models ?? {}).map(([uid, info]) => {
+    const fields = info.fields ?? findModel(yujiProfileSeedModels, uid)?.fields
+    if (!fields) {
+      console.warn(`  [warn] no field defs for model "${uid}" (old manifest, unknown model); image fields will not be uploaded/rewritten`)
+    }
+    return { uid, fields: fields ?? [] }
+  })
+  if (models.length === 0) throw new Error(`${paths.MANIFEST_PATH} lists no models`)
+
   const itemsByModel = {}
   for (const model of models) {
-    const file = modelJsonPath(model.uid)
+    const file = paths.modelJsonPath(model.uid)
     try {
       itemsByModel[model.uid] = JSON.parse(await fs.readFile(file, 'utf8'))
     } catch (err) {
@@ -121,7 +154,7 @@ async function loadExport() {
     }
   }
 
-  return { manifest, itemsByModel }
+  return { manifest, models, itemsByModel }
 }
 
 // ---------------------------------------------------------------------------
@@ -133,7 +166,7 @@ async function uploadAssets(ctx, assetsById) {
   const urlByAssetId = new Map()
 
   await runWithConcurrency([...assetsById.values()], UPLOAD_CONCURRENCY, async (asset) => {
-    const localPath = assetPath(asset._id, asset.fileName)
+    const localPath = paths.assetPath(asset._id, asset.fileName)
     if (!(await fileExists(localPath))) {
       console.warn(`  [warn] local file missing for asset ${asset._id} (${asset.fileName}); item(s) will keep their old src`)
       stats.missingLocal++
@@ -226,8 +259,9 @@ async function main() {
     console.log('No FIRESTORE_EMULATOR_HOST / FIREBASE_STORAGE_EMULATOR_HOST detected -- writing to the real project.')
   }
 
-  const { manifest, itemsByModel } = await loadExport()
-  console.log(`\nLoaded export from ${manifest.exportedAt} (${EXPORT_DIR})`)
+  const { manifest, models, itemsByModel } = await loadExport()
+  console.log(`\nLoaded export from ${manifest.exportedAt} (${paths.EXPORT_DIR})`)
+  console.log(`Models: ${models.map((m) => m.uid).join(', ')}`)
 
   const assetsById = new Map()
   for (const model of models) {
