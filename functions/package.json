@@ -16,12 +16,5 @@
     "firebase-admin": "^12.6.0",
     "firebase-functions": "^6.3.0",
     "zod": "^3.25.0"
-  },
-  "devDependencies": {
-    "@bridgeuidev/cms-client": "0.1.1",
-    "@bridgeuidev/cms-mcp": "0.1.0",
-    "@portfolio-cms/schema": "0.1.0",
-    "tsup": "^8.3.5",
-    "typescript": "^5.5.0"
   }
 }
