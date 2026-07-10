@@ -1,0 +1,51 @@
+{
+  "name": "@bridgeuidev/cms-mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol (MCP) stdio server for the BridgeUI CMS: lets AI agents read and write CMS content over MCP, backed by Firestore.",
+  "keywords": [
+    "cms",
+    "headless-cms",
+    "mcp",
+    "model-context-protocol",
+    "firestore",
+    "firebase",
+    "ai",
+    "claude"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BridgeUI/bridgeui-cms.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/BridgeUI/bridgeui-cms/tree/main/packages/mcp#readme",
+  "type": "module",
+  "bin": {
+    "cms-mcp": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "start": "node dist/index.js",
+    "prepublishOnly": "tsup"
+  },
+  "dependencies": {
+    "@bridgeuidev/cms-client": "^0.1.1",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@portfolio-cms/schema": "0.1.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.5.0"
+  }
+}

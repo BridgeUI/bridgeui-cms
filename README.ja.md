@@ -37,12 +37,18 @@ Newt チームが築いたものへの感謝を込めて。
   セキュリティルールは membership ベース（書き込みのみ認可、読み取りホットパスに課金される
   `get()` を置かない設計）
 - **管理 UI に「設定・連携」画面**: 接続情報・コピー用 SDK スニペット・REST エンドポイントを表示
+- **AI エージェント向け MCP サーバー**: 任意の stdio
+  [MCP](https://modelcontextprotocol.io) サーバー
+  （[`@bridgeuidev/cms-mcp`](packages/mcp/README.md)）で Claude Code / Claude
+  Desktop がコンテンツを読み書きできます（write は membership ルールで保護。
+  [docs/mcp-server.ja.md](docs/mcp-server.ja.md)）
 
 ## 構成
 
 ```
 ├── packages/schema/   FieldDef 型語彙 + バリデータ + インタープリタ（+ ポートフォリオ用サンプルモデル）
 ├── packages/client/   newt-client-js 互換の読み取り SDK → npm: @bridgeuidev/cms-client
+├── packages/mcp/      AI エージェント向け MCP stdio サーバー（読み書き）→ npm: @bridgeuidev/cms-mcp
 ├── admin/             Vue 3 + Vite + Tailwind の管理UI（スペース管理・モデルビルダー・入稿）
 ├── scripts/           Firebase プロビジョニング / Newt 移行スクリプト
 ├── docs/              設計方針・セットアップ・移行・メンテナンス方針

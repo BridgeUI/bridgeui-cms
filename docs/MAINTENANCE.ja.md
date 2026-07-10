@@ -19,6 +19,10 @@
   0.x の間はマイナーで破壊的変更があり得る（変更時は README に移行メモを書く）。
   リリース手順: バージョン更新 → `npm publish -w packages/client`
   （`prepublishOnly` がビルドする。2FA の OTP が必要）
+- **npm パッケージ `@bridgeuidev/cms-mcp`**: semver、0.x の方針は同じ。
+  `@bridgeuidev/cms-client`（公開パッケージ）に依存し、`@portfolio-cms/schema` を同梱する。
+  リリース手順: バージョン更新 → `npm publish -w packages/mcp`
+  （`prepublishOnly` がビルドする。2FA の OTP が必要）
 - **管理 UI / rules**: リポジトリの main が最新安定。セルフホスト各位が
   任意のタイミングで `git pull` → `npm run build` → `firebase deploy`
 - **`packages/schema`**: 内部パッケージ（client の dist に同梱）。単体公開しない

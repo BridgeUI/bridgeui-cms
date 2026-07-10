@@ -21,6 +21,10 @@ Last updated: 2026-07-10
   releases may contain breaking changes (migration notes go in the README).
   Release procedure: bump version → `npm publish -w packages/client`
   (`prepublishOnly` builds; requires a 2FA OTP)
+- **npm package `@bridgeuidev/cms-mcp`**: semver, same 0.x policy. Depends on
+  `@bridgeuidev/cms-client` (published) and bundles `@portfolio-cms/schema`.
+  Release procedure: bump version → `npm publish -w packages/mcp`
+  (`prepublishOnly` builds; requires a 2FA OTP)
 - **Admin UI / rules**: `main` is the latest stable. Self-hosters update at
   their own pace with `git pull` → `npm run build` → `firebase deploy`
 - **`packages/schema`**: internal (bundled into the client's dist). Not
