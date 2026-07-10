@@ -177,7 +177,7 @@ over verbatim, and `token` is replaced by `projectId`.
 -const config: NewtConfig  = {
 -  spaceUid: 'yuji',
 -  appUid: 'profile',
--  token: 'ATLioJLdyu1pVV8WU2ru24HD33rTyzLBpdcAd5_8jiA'
+-  token: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 -}
 -
 -const client = createClient({

@@ -11,7 +11,7 @@ const email = ref('')
 const password = ref('')
 const error = ref('')
 const loading = ref(false)
-const testEmail = ref('yuji@bridgeui.co')
+const testEmail = ref('test@example.com')
 
 async function run(action: () => Promise<void>) {
   error.value = ''

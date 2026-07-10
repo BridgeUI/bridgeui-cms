@@ -50,8 +50,6 @@ import { fetchJson, fetchBuffer, runWithConcurrency } from './lib/http.mjs'
 import { makePaths, DEFAULT_EXPORT_DIR } from './lib/paths.mjs'
 import { sanitizeFileName, collectAssets } from './lib/assets.mjs'
 
-// Read-only CDN token for the yuji space (v0 behavior). Never used for other spaces.
-const YUJI_CDN_TOKEN = 'ATLioJLdyu1pVV8WU2ru24HD33rTyzLBpdcAd5_8jiA'
 const PAGE_LIMIT = 100
 const ASSET_DOWNLOAD_CONCURRENCY = 5
 
@@ -85,10 +83,9 @@ a model list and a CDN token are required.`)
 
   const spaceUid = values.space || process.env.NEWT_SPACE_UID || 'yuji'
   const appUid = values.app || process.env.NEWT_APP_UID || 'profile'
-  let token = values.token || process.env.NEWT_CDN_TOKEN
+  const token = values.token || process.env.NEWT_CDN_TOKEN
   if (!token) {
-    if (spaceUid === 'yuji') token = YUJI_CDN_TOKEN
-    else throw new Error(`No CDN token for space "${spaceUid}". Pass --token or set NEWT_CDN_TOKEN.`)
+    throw new Error(`No CDN token for space "${spaceUid}". Pass --token or set NEWT_CDN_TOKEN.`)
   }
 
   return {

@@ -36,6 +36,7 @@
 import { parseArgs } from 'node:util'
 import admin from 'firebase-admin'
 import { withRetry } from './lib/http.mjs'
+import { defaultProjectId } from './lib/paths.mjs'
 
 const FIRESTORE_BATCH_CHUNK = 400
 
@@ -60,7 +61,8 @@ function parseCli() {
 }
 
 function initFirebase() {
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'yuji-portfolio-cms'
+  const projectId = process.env.FIREBASE_PROJECT_ID || defaultProjectId()
+  if (!projectId) throw new Error('Set FIREBASE_PROJECT_ID or configure .firebaserc (firebase use <project>)')
   const bucketName = process.env.FIREBASE_STORAGE_BUCKET || `${projectId}.appspot.com`
   const usingEmulator = Boolean(
     process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_STORAGE_EMULATOR_HOST

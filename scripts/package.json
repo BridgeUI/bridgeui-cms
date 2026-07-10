@@ -7,7 +7,8 @@
     "export:newt": "node export-newt.mjs",
     "import:firebase": "node import-firebase.mjs",
     "seed:space": "node seed-space.mjs",
-    "migrate:assets": "node migrate-assets.mjs"
+    "migrate:assets": "node migrate-assets.mjs",
+    "setup:firebase": "node setup-firebase.mjs"
   },
   "dependencies": {
     "firebase-admin": "^12.6.0"

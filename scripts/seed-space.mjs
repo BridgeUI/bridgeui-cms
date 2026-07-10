@@ -37,22 +37,68 @@
  *   --owner-email <email>  owner's email; with --owner-uid it is only stored on the
  *                          member doc, without it the uid is resolved via Firebase Auth
  *   --space-uid <uid>      default: yuji
- *   --space-name <name>    default: sasaki.dev
+ *   --space-name <name>    default: same as --space-uid
  *   --app-uid <uid>        default: profile
  *   --app-name <name>      default: Profile
  *   --app-icon <icon>      default: 🪪
+ *   --models-from-manifest seed model defs from the export manifest.json
+ *                          (generic Newt migration) instead of the built-in
+ *                          portfolio sample template
+ *   --export-dir <dir>     export dir for --models-from-manifest
+ *                          (default: scripts/export/)
  *   --delete-old           delete the v0 contents/{modelUid}/items docs after a
  *                          verified copy (default: keep them)
  * Env:
- *   FIREBASE_PROJECT_ID (default: yuji-portfolio-cms), FIRESTORE_EMULATOR_HOST,
- *   FIREBASE_AUTH_EMULATOR_HOST, GOOGLE_APPLICATION_CREDENTIALS
+ *   FIREBASE_PROJECT_ID (default: the .firebaserc default project),
+ *   FIRESTORE_EMULATOR_HOST, FIREBASE_AUTH_EMULATOR_HOST,
+ *   GOOGLE_APPLICATION_CREDENTIALS
  */
 
+import fs from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import admin from 'firebase-admin'
 import { yujiProfileSeedModels, validateModelDef } from '@portfolio-cms/schema'
 import { withRetry } from './lib/http.mjs'
 import { collectAssets } from './lib/assets.mjs'
+import { makePaths, DEFAULT_EXPORT_DIR, defaultProjectId } from './lib/paths.mjs'
+
+/**
+ * Build ModelDef seeds from an export's manifest.json (generic Newt
+ * migration). Requires a manifest written by a current export-newt.mjs,
+ * which records per-model field defs. titleField falls back to the first
+ * text field (or the first field) and defaultOrder to [] -- both can be
+ * refined later in the admin model builder.
+ */
+async function modelsFromManifest(exportDir) {
+  const paths = makePaths(exportDir || DEFAULT_EXPORT_DIR)
+  let manifest
+  try {
+    manifest = JSON.parse(await fs.readFile(paths.MANIFEST_PATH, 'utf8'))
+  } catch (err) {
+    throw new Error(`Could not read ${paths.MANIFEST_PATH}: ${err.message}`)
+  }
+  const entries = Object.entries(manifest.models ?? {})
+  if (entries.length === 0) {
+    throw new Error(`${paths.MANIFEST_PATH} lists no models`)
+  }
+  return entries.map(([uid, info]) => {
+    if (!Array.isArray(info.fields) || info.fields.length === 0) {
+      throw new Error(
+        `manifest has no field defs for model "${uid}". ` +
+          'Re-run "npm run export:newt -w scripts" (current versions record field defs in the manifest).'
+      )
+    }
+    const titleField = (info.fields.find((f) => f.type === 'text') ?? info.fields[0]).uid
+    return {
+      uid,
+      label: typeof info.label === 'string' && info.label !== '' ? info.label : uid,
+      titleField,
+      defaultOrder: [],
+      fields: info.fields,
+      schemaVersion: 1
+    }
+  })
+}
 
 const FIRESTORE_BATCH_CHUNK = 400
 
@@ -66,10 +112,12 @@ function parseCli() {
       'owner-uid': { type: 'string' },
       'owner-email': { type: 'string' },
       'space-uid': { type: 'string', default: 'yuji' },
-      'space-name': { type: 'string', default: 'sasaki.dev' },
+      'space-name': { type: 'string' },
       'app-uid': { type: 'string', default: 'profile' },
       'app-name': { type: 'string', default: 'Profile' },
       'app-icon': { type: 'string', default: '🪪' },
+      'models-from-manifest': { type: 'boolean', default: false },
+      'export-dir': { type: 'string' },
       'delete-old': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h' }
     }
@@ -79,7 +127,14 @@ function parseCli() {
     console.log(`Usage: node seed-space.mjs (--owner-uid <uid> | --owner-email <email>)
                      [--space-uid yuji] [--space-name <name>]
                      [--app-uid profile] [--app-name <name>] [--app-icon <icon>]
-                     [--delete-old]`)
+                     [--models-from-manifest [--export-dir <dir>]]
+                     [--delete-old]
+
+--models-from-manifest: seed the model definitions from the export's
+manifest.json (field defs written by export-newt.mjs) instead of the
+built-in portfolio sample template. Use this when migrating an arbitrary
+Newt space. titleField defaults to the first text field and defaultOrder
+to [] -- refine them later in the admin model builder.`)
     process.exit(0)
   }
 
@@ -95,7 +150,8 @@ function parseCli() {
 // ---------------------------------------------------------------------------
 
 function initFirebase() {
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'yuji-portfolio-cms'
+  const projectId = process.env.FIREBASE_PROJECT_ID || defaultProjectId()
+  if (!projectId) throw new Error('Set FIREBASE_PROJECT_ID or configure .firebaserc (firebase use <project>)')
   const usingEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST)
 
   const options = { projectId }
@@ -242,7 +298,10 @@ async function main() {
   console.log(`Owner: uid=${owner.uid}${owner.email ? ` email=${owner.email}` : ''}`)
 
   // Validate all seed models up front -- refuse to write anything invalid.
-  const models = yujiProfileSeedModels.map((model) => {
+  const seedModels = cli['models-from-manifest']
+    ? await modelsFromManifest(cli['export-dir'])
+    : yujiProfileSeedModels
+  const models = seedModels.map((model) => {
     const result = validateModelDef(model)
     if (!result.ok) {
       throw new Error(`Seed model "${model.uid}" failed validation:\n  - ${result.errors.join('\n  - ')}`)
@@ -253,7 +312,7 @@ async function main() {
   // 1+2. Space uid reservation + space doc (transactional, reuses existing id).
   const { spaceId, created: spaceCreated } = await ensureSpace(ctx.db, {
     spaceUid: cli['space-uid'],
-    spaceName: cli['space-name']
+    spaceName: cli['space-name'] || cli['space-uid']
   })
   console.log(`\nspaceUids/${cli['space-uid']} -> spaces/${spaceId} (${spaceCreated ? 'created' : 'already existed, reused'})`)
 

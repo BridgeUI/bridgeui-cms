@@ -1,110 +1,122 @@
-# portfolio-cms
+# BridgeUI CMS
 
-Firebase をバックエンドとした、セルフホスト・マルチテナントのヘッドレス CMS。
+**Firebase 上にセルフホストできる、オープンソースのマルチテナント・ヘッドレス CMS。**
 
-もともとは Newt CMS のサービス終了（2026年10月）に伴う
-[sasaki.dev（Portfolio-v2）](https://github.com/jyu0414/Portfolio-v2) の移行先として出発し、
-現在は「誰でもサインアップしてスペースを作り、モデル（データ構造）を GUI で定義して
-コンテンツを入稿できる」汎用 CMS になっている。
-設計方針は **[docs/DESIGN.md](docs/DESIGN.md)** を正とする（ロードマップの Phase 1・2 まで実装済み）。
+サインアップしてスペースを作り、GUI のモデルビルダーでデータ構造を定義して、
+コンテンツを入稿する。サイト側は依存ゼロの SDK（または素の REST）で公開読み取り。
+サーバーの運用は不要で、Firebase（Firestore / Storage / Hosting / Auth）だけで完結します。
 
-## できること
+## Newt へのリスペクトと、その後継として
+
+このプロジェクトは、国産ヘッドレス CMS **[Newt](https://www.newt.so/)**（2026年10月サービス終了）から
+大きな影響を受けて生まれました。Space > App > モデル > フィールドという構造、
+アセットの扱い、`depth` による参照解決といった Newt の優れた設計をそのまま踏襲し、
+**Newt ユーザーがそのまま移行できる後継**であることを目指しています。
+
+- **[newt-client-js](https://github.com/Newt-Inc/newt-client-js) 互換の SDK** —
+  サイト側の書き換えは import と `createClient` の数行だけ
+- **Newt からのワンコマンド移行** — CDN API から全コンテンツ・全画像をエクスポートし、
+  モデル定義ごと Firebase に取り込むスクリプトを同梱（[docs/newt-migration.md](docs/newt-migration.md)）
+- コンテンツの格納形式は Newt の depth=0 表現と互換
+
+Newt チームが築いたものへの感謝を込めて。
+
+## 特徴
 
 - **セルフサービス**: メール/パスワード or Google でサインアップ → スペース作成
-  （spaceUid はグローバル一意予約）→ App 作成 → モデルビルダーでデータ構造を定義 → 入稿
+  （spaceUid はグローバル一意）→ App 作成 → モデル定義 → 入稿
 - **モデルビルダー**: 11 種のフィールドタイプ（text / textarea / html / number / boolean /
-  date / select / image / imageList / objectList / refList）、titleField・defaultOrder 指定。
+  date / select / image / imageList / objectList / refList）、titleField・既定ソート指定。
   既存コンテンツがあるモデルの破壊的変更（uid・型変更）はブロック
-- **メンバー管理**: owner / editor の 2 ロール、メール招待（未登録ユーザーはサインアップ後に受諾）
-- **メディアライブラリ**: スペース内共有のアセット管理。画像フィールドから再利用可能
-- **Newt 互換の配信 SDK**: `createClient / getContents / getFirstContent`（newt-client-js 互換表面、
-  依存ゼロ・Firestore REST 直読み、depth による参照解決）
+- **マルチテナント**: 1つの Firebase プロジェクトに複数ユーザー・複数スペースが同居。
+  owner / editor の 2 ロール、メール招待
+- **メディアライブラリ**: スペース内共有のアセット管理、画像フィールドから再利用
+- **配信はトークンレス公開読み取り**: Firestore REST 直読みでランニングコスト最小。
+  セキュリティルールは membership ベース（書き込みのみ認可、読み取りホットパスに課金される
+  `get()` を置かない設計）
+- **管理 UI に「設定・連携」画面**: 接続情報・コピー用 SDK スニペット・REST エンドポイントを表示
 
 ## 構成
 
 ```
-portfolio-cms/
-├── packages/schema/   FieldDef 型語彙 + バリデータ + インタープリタ（+ yuji スペースのシード定義）
-├── packages/client/   newt-client-js 互換の読み取りSDK（spaceUid/appUid 対応・モデル定義をランタイム取得）
+├── packages/schema/   FieldDef 型語彙 + バリデータ + インタープリタ（+ ポートフォリオ用サンプルモデル）
+├── packages/client/   newt-client-js 互換の読み取り SDK → npm: @bridgeuidev/cms-client
 ├── admin/             Vue 3 + Vite + Tailwind の管理UI（スペース管理・モデルビルダー・入稿）
-├── scripts/           Newt エクスポート / インポート / v0→新レイアウト移行（詳細は scripts/README.md）
-├── firebase.json      Hosting(admin) / Firestore / Storage / Emulators
+├── scripts/           Firebase プロビジョニング / Newt 移行スクリプト
+├── docs/              設計方針・セットアップ・移行・メンテナンス方針
 ├── firestore.rules    membership ベース（コンテンツ read は公開、write は owner/editor）
 └── storage.rules      spaces/{spaceId}/assets/** を membership で保護
 ```
 
-### データ設計（詳細は docs/DESIGN.md §5）
+設計方針・データ設計・ロードマップは **[docs/DESIGN.md](docs/DESIGN.md)** を正とします
+（Phase 1: スキーマのデータ化、Phase 2: マルチテナント化 まで実装済み）。
 
-- Firestore:
-  `spaceUids/{spaceUid}`（一意予約）→ `spaces/{spaceId}/apps/{appId}/` 配下に
-  `models/{modelId}`（ランタイムのモデル定義）と `contents/{modelUid}/items/{contentId}`
-- コンテンツの格納形式は Newt depth=0 互換で全フェーズ不変
-  （refList は ID 配列、画像は ImageAsset オブジェクト、`_sys` は ISO 8601）
-- Storage: `spaces/{spaceId}/assets/{assetId}/{fileName}`
+## セルフホスト（セットアップ）
 
-## セットアップ
+前提: Node.js 18+、[firebase CLI](https://firebase.google.com/docs/cli) と
+[gcloud CLI](https://cloud.google.com/sdk/docs/install) にログイン済みであること。
 
 ```bash
+git clone <this-repo> && cd <repo>
 npm install
-npm run build            # schema → client → admin の順にビルド
+
+# Firebase プロジェクトの作成からデプロイまで一括プロビジョニング
+npm run setup:firebase -w scripts -- --project <あなたのプロジェクトID> --create
 ```
 
-### 1. Firebase プロジェクト作成（初回のみ）
+完了すると `https://<プロジェクトID>.web.app` で管理 UI が動きます。
+サインアップした最初のユーザーがスペースを作成し、owner になります。
+手動セットアップ手順・トラブルシューティングは **[docs/SETUP.md](docs/SETUP.md)** へ。
 
-1. https://console.firebase.google.com で新規プロジェクト作成
-2. Firestore（Native モード）と Storage を有効化、Authentication で
-   Google と メール/パスワード プロバイダを有効化
-3. `.firebaserc` の `default` を実際のプロジェクト ID に変更
-4. `firebase deploy --only firestore,storage` でルールとインデックスをデプロイ
-5. Web アプリを追加し、構成値を `admin/.env`（`admin/.env.example` 参照）に設定
-
-### 2. Newt からのデータ移行
+## サイト側（コンテンツの読み取り）
 
 ```bash
-npm run export:newt -w scripts      # Newt → scripts/export/（任意の space/app/token を引数指定可）
-npm run import:firebase -w scripts  # scripts/export/ → Firestore（v0 パス）
-npm run seed:space -w scripts -- --owner-uid <uid>   # v0 パス → spaces/{spaceId}/... へ移行
-npm run migrate:assets -w scripts   # Storage 実体のスペース配下への移行 + src 書き換え
+npm install @bridgeuidev/cms-client
 ```
-
-手順の詳細・エミュレータでのリハーサル・冪等性の注意は [scripts/README.md](scripts/README.md) を参照。
-
-### 3. 管理UI
-
-```bash
-npm run dev                        # ローカル開発（admin/.env の設定に接続）
-firebase deploy --only hosting     # admin/dist を Firebase Hosting へ公開
-```
-
-### 4. サイト側（配信 SDK）
 
 ```ts
 import { createClient } from '@bridgeuidev/cms-client'
 
 const client = createClient({
   projectId: '<firebase-project-id>',
-  spaceUid: 'yuji',
-  appUid: 'profile'
+  spaceUid: '<your-space>',
+  appUid: '<your-app>'
 })
-const { items } = await client.getContents({ modelUid: 'work', query: { depth: 2 } })
+const { items } = await client.getContents({ modelUid: 'article', query: { depth: 2 } })
 ```
 
-`spaceUid` / `appUid` を省略した v0 形式の呼び出しは deprecated だが、
-`yuji/profile` へのフォールバックで当面動作する（Portfolio-v2 移行猶予）。
+各値は管理 UI の「App > 設定・連携」からコピーできます。
+詳細は **[docs/website-integration.md](docs/website-integration.md)**（つなぎ込みガイド）と
+[packages/client/README.md](packages/client/README.md)（API リファレンス）へ。
 
-ウェブサイト側でつなぎ込む手順（本番の接続値・モデル一覧・フィールド形式・
-Nuxt/Vue 例）は **[docs/website-integration.md](docs/website-integration.md)** に、
-SDK の API 詳細と Newt 移行の before/after は
-[packages/client/README.md](packages/client/README.md) にまとめてある。
-
-## ローカル検証（エミュレータ）
+## Newt からの移行
 
 ```bash
-# システム Java 8 では起動不可。Homebrew OpenJDK を PATH に入れる
-PATH="/opt/homebrew/opt/openjdk/bin:$PATH" firebase emulators:start
-                                         # auth:9099 / firestore:8080 / storage:9199 / UI:4000
-FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
-FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 \
-npm run import:firebase -w scripts       # エクスポート済みデータをエミュレータへ投入
-VITE_USE_EMULATORS=true npm run dev      # 管理UIをエミュレータに接続
+npm run export:newt -w scripts -- --space <spaceUid> --app <appUid> --token <CDN APIトークン>
+npm run import:firebase -w scripts
+npm run seed:space -w scripts -- --owner-email <you@example.com> \
+  --space-uid <spaceUid> --app-uid <appUid> --models-from-manifest
+npm run migrate:assets -w scripts -- --space-uid <spaceUid>
 ```
+
+モデル定義（フィールド型は自動推定）・全コンテンツ・全画像が移行されます。
+詳しくは **[docs/newt-migration.md](docs/newt-migration.md)**。
+
+## ローカル開発（エミュレータ）
+
+```bash
+firebase emulators:start        # auth:9099 / firestore:8080 / storage:9199 / UI:4000
+VITE_USE_EMULATORS=true npm run dev
+```
+
+macOS でシステム Java 8 のままだと起動に失敗します。Homebrew の OpenJDK を
+`PATH="/opt/homebrew/opt/openjdk/bin:$PATH"` のように通してください。
+
+## コントリビュート / メンテナンス方針
+
+バージョニング・サポート範囲・セキュリティ報告・公開ポリシーは
+**[docs/MAINTENANCE.md](docs/MAINTENANCE.md)** にまとめています。
+
+## ライセンス
+
+[MIT](LICENSE)

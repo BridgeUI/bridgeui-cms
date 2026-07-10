@@ -16,7 +16,7 @@ const authorList: FieldDef = {
   fields: [{ uid: 'data', label: 'Name', type: 'text' }]
 }
 
-/** sasaki.dev（Portfolio-v2）用 12 モデルのシード定義 */
+/** ポートフォリオサイト用サンプルテンプレート（12モデル）のシード定義 */
 export const yujiProfileSeedModels: ModelDef[] = [
   {
     uid: 'profile',

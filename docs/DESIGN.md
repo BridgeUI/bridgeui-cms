@@ -1,8 +1,8 @@
 # 設計方針: 汎用マルチテナント・ヘッドレスCMSへの進化
 
 > **このドキュメントの位置づけ**
-> portfolio-cms を「単一ポートフォリオ専用のCMS」から「誰でも自分のウェブサイト用に
-> 自由なデータ構造を定義できる汎用ヘッドレスCMS」へ進化させるための設計方針。
+> 本プロジェクト（BridgeUI CMS）を「単一ポートフォリオ専用のCMS」から「誰でも自分の
+> ウェブサイト用に自由なデータ構造を定義できる汎用ヘッドレスCMS」へ進化させるための設計方針。
 > 今後の実装セッションはこのドキュメントを正とし、変更する場合はまずここを更新すること。
 
 最終更新: 2026-07-10
@@ -11,8 +11,7 @@
 
 ## 1. 現状（v0）と限界
 
-v0 は Newt サービス終了（2026年10月）対応として、sasaki.dev（Portfolio-v2）の
-維持に必要な最小機能を実装したもの。
+v0 は Newt サービス終了（2026年10月）対応として、初期インスタンス（作者の個人サイト）の維持に必要な最小機能を実装したもの。
 
 | 項目 | v0 の実装 | 限界 |
 |---|---|---|
@@ -40,7 +39,7 @@ v0 の資産で汎用化後も維持するもの:
 2. **マルチテナント**: 複数ユーザー・複数サイトが同一の Firebase プロジェクトに同居できる
 3. **Newt からの移行先になれる**: Newt の Space > App > Model > Field の概念に
    対応づけられ、Newt ユーザーが違和感なく移行できる
-4. **既存サイトを壊さない**: sasaki.dev は各フェーズを通じて動き続ける
+4. **既存サイトを壊さない**: 初期インスタンス（作者の個人サイト）は各フェーズを通じて動き続ける
 
 ### 非目標（明示的にやらないこと）
 
@@ -168,7 +167,7 @@ client.getContents({ modelUid, query: { order, depth, limit, skip } })
 - モデル定義を Firestore から読み（キャッシュ）、その `fields` を使って
   refList の深さ解決を行う（v0 はコード内スキーマ参照だった部分のみ変更）
 - 互換性: v0 の「spaceUid/appUid なし」呼び出しは deprecated として
-  当面 `yuji/profile` にフォールバックさせ、Portfolio-v2 を壊さない
+  当面 初期インスタンス（`yuji/profile`）にフォールバックさせ、既存サイトを壊さない
 - **Phase 3（配信強化）**: 下書き/公開の分離が必要になった時点で
   - `_sys.status`（draft/published）を導入し、公開 SDK は published のみ返す
   - 非公開スペース・下書きプレビューには Cloud Functions の API 層 +
@@ -206,7 +205,7 @@ functions/        → （Phase 3 で新設）配信API・トークン検証・�
 
 ## 10. 段階的ロードマップ
 
-各フェーズ完了時に sasaki.dev が動作していることを受け入れ条件とする。
+各フェーズ完了時に初期インスタンス（作者の個人サイト）が動作していることを受け入れ条件とする。
 
 - **Phase 1: スキーマのデータ化（単一テナントのまま）** — ✅ 実装済み（2026-07-10）
   - モデル定義を Firestore（`spaces/yuji/apps/profile/models/*`）へ移し、
@@ -232,7 +231,7 @@ functions/        → （Phase 3 で新設）配信API・トークン検証・�
 - コンテンツ格納形式（フィールドの JSON 形状）は**全フェーズで不変**
 - v0 → Phase 1 のパス移行は一度きりのスクリプトで行い、旧パス
   `contents/{model}/items` は移行確認後に削除
-- Portfolio-v2 の SDK 呼び出しは Phase 1 で `spaceUid/appUid` 明示に更新する
+- 初期インスタンスのサイト側 SDK 呼び出しは Phase 1 で `spaceUid/appUid` 明示に更新する
   （それまでは互換フォールバックで動作）
 - Newt からの他ユーザー移行を見据え、scripts/export-newt.mjs を
   「任意の space/app/token を引数に取る汎用 Newt インポータ」へ一般化する（Phase 2）
@@ -309,5 +308,5 @@ storage.rules をロード）で攻撃ケースを検証したうえで確定し
 - 公開 read: `spaces` / `apps` / `models` / `contents/**/items` / `assets`（メタデータ）/ `spaceUids`。
 - write: コンテンツ・アセットは `canEdit`（owner/editor）、モデル・App・スペース設定は `isOwner`。
 - members: read は本人 or owner。invites: read は owner or 本人（token.email）。
-- 旧 `contents/{model}/items` は read のみ残置（Portfolio-v2 移行完了まで）、write ルールは撤去。
+- 旧 `contents/{model}/items` は read のみ残置（初期インスタンスのサイト移行完了まで）、write ルールは撤去。
   メール直書きの isAdmin は廃止。

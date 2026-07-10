@@ -1,4 +1,9 @@
-# scripts — Newt → Firebase データ移行
+# scripts — プロビジョニング / Newt → Firebase データ移行
+
+- **setup-firebase.mjs** — Firebase プロジェクトの一括プロビジョニング（Infrastructure as Code）。
+  使い方は [docs/SETUP.md](../docs/SETUP.md) を参照（`npm run setup:firebase -w scripts -- --help`）
+- **export-newt.mjs / import-firebase.mjs / seed-space.mjs / migrate-assets.mjs** —
+  Newt からのデータ移行（このドキュメントの本題。全体像は [docs/newt-migration.md](../docs/newt-migration.md)）
 
 Newt CMS（2026年10月にサービス終了予定）の全データを Firebase（Firestore + Storage）へ
 移行するためのスクリプト群。`export-newt.mjs` の出力（`scripts/export/`）は
@@ -60,7 +65,7 @@ npm install   # リポジトリルートで
 ## 1. エクスポート（Newt → scripts/export/）
 
 ```bash
-npm run export:newt -w scripts        # yuji/profile を scripts/export/ へ（従来どおり）
+NEWT_CDN_TOKEN=<CDNトークン> npm run export:newt -w scripts   # 既定: yuji/profile（サンプル既定値）
 ```
 
 任意の Newt スペースをエクスポートする汎用インポータとしても使える（DESIGN.md §11）:
@@ -78,7 +83,7 @@ node scripts/export-newt.mjs \
 |---|---|---|---|
 | `--space <spaceUid>` | `NEWT_SPACE_UID` | `yuji` | Newt スペース uid（CDN URL の `{space}.cdn.newt.so`） |
 | `--app <appUid>` | `NEWT_APP_UID` | `profile` | Newt App uid |
-| `--token <cdnToken>` | `NEWT_CDN_TOKEN` | yuji スペースのみ既知トークン | CDN API の Bearer トークン。yuji 以外は必須 |
+| `--token <cdnToken>` | `NEWT_CDN_TOKEN` | —（**必須**） | CDN API の Bearer トークン（Newt のスペース設定 > API キー） |
 | `--models <a,b,c>` | — | —（下記参照） | エクスポートするモデル uid のカンマ区切りリスト |
 | `--models-file <path>` | — | — | モデルリストの JSON ファイル。uid 文字列 と `{ "uid", "fields": FieldDef[] }` オブジェクトを混在できる |
 | `--out <dir>` | — | `scripts/export/` | 出力先ディレクトリ |
@@ -132,7 +137,7 @@ npm run import:firebase -w scripts -- --export-dir <dir> # 別ディレクトリ
 
 | 変数 | 必須 | 既定値 | 説明 |
 |---|---|---|---|
-| `FIREBASE_PROJECT_ID` | 任意 | `yuji-portfolio-cms` | Firebase プロジェクトID |
+| `FIREBASE_PROJECT_ID` | 任意 | `.firebaserc` の default | Firebase プロジェクトID |
 | `FIREBASE_STORAGE_BUCKET` | 任意 | `{FIREBASE_PROJECT_ID}.appspot.com` | Storage バケット名。新規プロジェクトは `{projectId}.firebasestorage.app` 形式のことがあるため、Firebase コンソールの実際のバケット名で上書きすること（import のみ使用） |
 | `FIRESTORE_EMULATOR_HOST` | 任意 | 未設定 | 設定すると Firestore はエミュレータへ接続（例: `127.0.0.1:8080`） |
 | `FIREBASE_STORAGE_EMULATOR_HOST` | 任意 | 未設定 | 設定すると Storage はエミュレータへ接続（例: `127.0.0.1:9199`）。URL 生成にも使用（import のみ） |
@@ -159,10 +164,12 @@ npm run seed:space -w scripts -- --owner-email you@example.com
 | `--owner-uid <uid>` | —（これか `--owner-email` が必須） | owner メンバーの Firebase Auth uid |
 | `--owner-email <email>` | — | owner のメールアドレス。`--owner-uid` と併用時はメンバードキュメントに記録されるだけ。単独指定時は Firebase Auth から uid を引く |
 | `--space-uid <uid>` | `yuji` | `spaceUids/{uid}` として予約されるグローバル一意 uid |
-| `--space-name <name>` | `sasaki.dev` | スペース表示名 |
+| `--space-name <name>` | `--space-uid` と同じ | スペース表示名 |
 | `--app-uid <uid>` | `profile` | App の uid（スペース内一意） |
 | `--app-name <name>` | `Profile` | App 表示名 |
 | `--app-icon <icon>` | `🪪` | App アイコン（絵文字） |
+| `--models-from-manifest` | オフ | モデル定義を export の `manifest.json`（export-newt.mjs がフィールド定義を記録）から生成して投入する。**任意の Newt スペースの移行はこれを使う**。titleField は最初の text フィールド、既定ソートは未設定（あとでモデルビルダーで調整） |
+| `--export-dir <dir>` | `scripts/export/` | `--models-from-manifest` が読む export ディレクトリ |
 | `--delete-old` | オフ | 新パスへのコピー件数が v0 と一致した場合に限り、v0 の `contents/{modelUid}/items` ドキュメントを削除する（オプトイン。DESIGN.md §11 の既定は「移行確認後に手動削除」） |
 
 処理内容（すべて冪等 — 再実行しても spaceId/appId は再利用され、重複は生じない）:
@@ -171,8 +178,9 @@ npm run seed:space -w scripts -- --owner-email you@example.com
    予約済みなら既存の spaceId を再利用
 2. `spaces/{spaceId}/members/{ownerUid}` に owner を merge 書き込み
 3. `spaces/{spaceId}/apps/{appId}` を uid 検索 → 無ければ自動生成IDで作成
-4. `@portfolio-cms/schema` の `yujiProfileSeedModels` 12モデルを `validateModelDef` で
-   検証したうえで `models/*` に投入（`schemaVersion: 1`）
+4. モデル定義を `validateModelDef` で検証したうえで `models/*` に投入（`schemaVersion: 1`）。
+   既定は `@portfolio-cms/schema` のポートフォリオ用サンプルテンプレート12モデル、
+   `--models-from-manifest` 指定時は manifest 由来の定義
 5. `contents/{modelUid}/items/*` を
    `spaces/{spaceId}/apps/{appId}/contents/{modelUid}/items/*` へコピー
    （ドキュメントID・フィールド形状は完全維持。コンテンツ格納形式は不変 — DESIGN.md §11）。
@@ -280,7 +288,7 @@ npm run import:firebase -w scripts
 # (2) 新レイアウトへ移行。owner-uid は Firebase コンソール > Authentication で確認できる
 npm run seed:space -w scripts -- --owner-uid <本番のuid> --owner-email <本番のemail>
 
-# (3) Firebase コンソールで件数・内容を確認し、sasaki.dev（Portfolio-v2）の表示を確認
+# (3) Firebase コンソールで件数・内容を確認し、サイト側の表示を確認
 
 # (4) 移行に問題がないことを確認できた後で、旧パス contents/{modelUid}/items を削除
 #     （seed-space.mjs --delete-old の再実行、または手動削除）
