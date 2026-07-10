@@ -1,74 +1,85 @@
 # BridgeUI CMS
 
-**Firebase 上にセルフホストできる、オープンソースのマルチテナント・ヘッドレス CMS。**
+**An open-source, multi-tenant headless CMS you self-host on Firebase.**
 
-サインアップしてスペースを作り、GUI のモデルビルダーでデータ構造を定義して、
-コンテンツを入稿する。サイト側は依存ゼロの SDK（または素の REST）で公開読み取り。
-サーバーの運用は不要で、Firebase（Firestore / Storage / Hosting / Auth）だけで完結します。
+[日本語版 README はこちら / Japanese README](README.ja.md)
 
-## Newt へのリスペクトと、その後継として
+Sign up, create a space, define your content models in a GUI model builder,
+and start writing. Your website reads the content through a zero-dependency
+SDK (or plain REST) — no servers to run, nothing but Firebase
+(Firestore / Storage / Hosting / Auth).
 
-このプロジェクトは、国産ヘッドレス CMS **[Newt](https://www.newt.so/)**（2026年10月サービス終了）から
-大きな影響を受けて生まれました。Space > App > モデル > フィールドという構造、
-アセットの扱い、`depth` による参照解決といった Newt の優れた設計をそのまま踏襲し、
-**Newt ユーザーがそのまま移行できる後継**であることを目指しています。
+## A tribute to Newt — and a successor
 
-- **[newt-client-js](https://github.com/Newt-Inc/newt-client-js) 互換の SDK** —
-  サイト側の書き換えは import と `createClient` の数行だけ
-- **Newt からのワンコマンド移行** — CDN API から全コンテンツ・全画像をエクスポートし、
-  モデル定義ごと Firebase に取り込むスクリプトを同梱（[docs/newt-migration.md](docs/newt-migration.md)）
-- コンテンツの格納形式は Newt の depth=0 表現と互換
+This project grew out of deep respect for **[Newt](https://www.newt.so/)**,
+the Japanese headless CMS that shuts down in October 2026. It deliberately
+inherits Newt's excellent design — the Space > App > Model > Field hierarchy,
+asset handling, and `depth`-based reference resolution — and aims to be a
+**drop-in successor that Newt users can migrate to as-is**:
 
-Newt チームが築いたものへの感謝を込めて。
+- **[newt-client-js](https://github.com/Newt-Inc/newt-client-js)-compatible SDK** —
+  switching a site takes a few lines (the import and `createClient`)
+- **One-command migration from Newt** — bundled scripts export every model,
+  content item, and image from the Newt CDN API and import them into your
+  Firebase project ([docs/newt-migration.md](docs/newt-migration.md))
+- Content storage format is compatible with Newt's depth=0 representation
 
-## 特徴
+With gratitude to the Newt team for what they built.
 
-- **セルフサービス**: メール/パスワード or Google でサインアップ → スペース作成
-  （spaceUid はグローバル一意）→ App 作成 → モデル定義 → 入稿
-- **モデルビルダー**: 11 種のフィールドタイプ（text / textarea / html / number / boolean /
-  date / select / image / imageList / objectList / refList）、titleField・既定ソート指定。
-  既存コンテンツがあるモデルの破壊的変更（uid・型変更）はブロック
-- **マルチテナント**: 1つの Firebase プロジェクトに複数ユーザー・複数スペースが同居。
-  owner / editor の 2 ロール、メール招待
-- **メディアライブラリ**: スペース内共有のアセット管理、画像フィールドから再利用
-- **配信はトークンレス公開読み取り**: Firestore REST 直読みでランニングコスト最小。
-  セキュリティルールは membership ベース（書き込みのみ認可、読み取りホットパスに課金される
-  `get()` を置かない設計）
-- **管理 UI に「設定・連携」画面**: 接続情報・コピー用 SDK スニペット・REST エンドポイントを表示
+## Features
 
-## 構成
+- **Self-service**: sign up with email/password or Google → create a space
+  (globally unique `spaceUid`) → create apps → define models → write content
+- **Model builder**: 11 field types (text / textarea / html / number / boolean /
+  date / select / image / imageList / objectList / refList), title field and
+  default sort configuration. Destructive changes (uid/type edits) are blocked
+  once a model has content
+- **Multi-tenant**: many users and spaces share one Firebase project, with
+  owner / editor roles and email invitations
+- **Media library**: space-wide shared assets, reusable from image fields
+- **Tokenless public delivery**: websites read Firestore over REST directly,
+  keeping running costs minimal. Security rules are membership-based
+  (authorization on writes only — no billed `get()` calls on the read hot path)
+- **"Settings & Integration" screen** in the admin: connection values,
+  copy-paste SDK snippets, and REST endpoints for your frontend
+
+> **Note**: the admin UI is currently Japanese-only. i18n is on the roadmap
+> (see [docs/DESIGN.md](docs/DESIGN.md) §8 — the design document itself is
+> maintained in Japanese as the project's source of truth).
+
+## Repository layout
 
 ```
-├── packages/schema/   FieldDef 型語彙 + バリデータ + インタープリタ（+ ポートフォリオ用サンプルモデル）
-├── packages/client/   newt-client-js 互換の読み取り SDK → npm: @bridgeuidev/cms-client
-├── admin/             Vue 3 + Vite + Tailwind の管理UI（スペース管理・モデルビルダー・入稿）
-├── scripts/           Firebase プロビジョニング / Newt 移行スクリプト
-├── docs/              設計方針・セットアップ・移行・メンテナンス方針
-├── firestore.rules    membership ベース（コンテンツ read は公開、write は owner/editor）
-└── storage.rules      spaces/{spaceId}/assets/** を membership で保護
+├── packages/schema/   FieldDef vocabulary + validators + interpreters (+ a sample portfolio template)
+├── packages/client/   newt-client-js compatible read SDK → npm: @bridgeuidev/cms-client
+├── admin/             Vue 3 + Vite + Tailwind admin UI (spaces, model builder, content entry)
+├── scripts/           Firebase provisioning / Newt migration scripts
+├── docs/              design doc, setup, migration, maintenance policy
+├── firestore.rules    membership-based (public content reads, owner/editor writes)
+└── storage.rules      protects spaces/{spaceId}/assets/** by membership
 ```
 
-設計方針・データ設計・ロードマップは **[docs/DESIGN.md](docs/DESIGN.md)** を正とします
-（Phase 1: スキーマのデータ化、Phase 2: マルチテナント化 まで実装済み）。
+The architecture, data design, and roadmap live in **[docs/DESIGN.md](docs/DESIGN.md)**
+(Japanese; Phases 1–2 — runtime schemas and multi-tenancy — are implemented).
 
-## セルフホスト（セットアップ）
+## Self-hosting (setup)
 
-前提: Node.js 18+、[firebase CLI](https://firebase.google.com/docs/cli) と
-[gcloud CLI](https://cloud.google.com/sdk/docs/install) にログイン済みであること。
+Prerequisites: Node.js 18+, and the [firebase CLI](https://firebase.google.com/docs/cli)
+and [gcloud CLI](https://cloud.google.com/sdk/docs/install), both logged in.
 
 ```bash
 git clone <this-repo> && cd <repo>
 npm install
 
-# Firebase プロジェクトの作成からデプロイまで一括プロビジョニング
-npm run setup:firebase -w scripts -- --project <あなたのプロジェクトID> --create
+# Provision everything: project, APIs, Firestore, Storage, Auth, deploy
+npm run setup:firebase -w scripts -- --project <your-project-id> --create
 ```
 
-完了すると `https://<プロジェクトID>.web.app` で管理 UI が動きます。
-サインアップした最初のユーザーがスペースを作成し、owner になります。
-手動セットアップ手順・トラブルシューティングは **[docs/SETUP.md](docs/SETUP.md)** へ。
+When it finishes, the admin UI is live at `https://<your-project-id>.web.app`.
+The first user to sign up creates a space and becomes its owner.
+Manual steps and troubleshooting: **[docs/SETUP.md](docs/SETUP.md)**.
 
-## サイト側（コンテンツの読み取り）
+## Reading content from your website
 
 ```bash
 npm install @bridgeuidev/cms-client
@@ -85,38 +96,41 @@ const client = createClient({
 const { items } = await client.getContents({ modelUid: 'article', query: { depth: 2 } })
 ```
 
-各値は管理 UI の「App > 設定・連携」からコピーできます。
-詳細は **[docs/website-integration.md](docs/website-integration.md)**（つなぎ込みガイド）と
-[packages/client/README.md](packages/client/README.md)（API リファレンス）へ。
+Copy the exact values from the admin's "App > Settings & Integration" screen.
+See **[docs/website-integration.md](docs/website-integration.md)** for the
+integration guide and [packages/client/README.md](packages/client/README.md)
+for the full API reference.
 
-## Newt からの移行
+## Migrating from Newt
 
 ```bash
-npm run export:newt -w scripts -- --space <spaceUid> --app <appUid> --token <CDN APIトークン>
+npm run export:newt -w scripts -- --space <spaceUid> --app <appUid> --token <CDN API token>
 npm run import:firebase -w scripts
 npm run seed:space -w scripts -- --owner-email <you@example.com> \
   --space-uid <spaceUid> --app-uid <appUid> --models-from-manifest
 npm run migrate:assets -w scripts -- --space-uid <spaceUid>
 ```
 
-モデル定義（フィールド型は自動推定）・全コンテンツ・全画像が移行されます。
-詳しくは **[docs/newt-migration.md](docs/newt-migration.md)**。
+Model definitions (field types are auto-inferred), all content, and all images
+come across with content IDs preserved. Full walkthrough:
+**[docs/newt-migration.md](docs/newt-migration.md)**.
 
-## ローカル開発（エミュレータ）
+## Local development (emulators)
 
 ```bash
 firebase emulators:start        # auth:9099 / firestore:8080 / storage:9199 / UI:4000
 VITE_USE_EMULATORS=true npm run dev
 ```
 
-macOS でシステム Java 8 のままだと起動に失敗します。Homebrew の OpenJDK を
-`PATH="/opt/homebrew/opt/openjdk/bin:$PATH"` のように通してください。
+On macOS the emulators fail to start under the system Java 8 — install a
+Homebrew OpenJDK and put it on your `PATH`
+(`PATH="/opt/homebrew/opt/openjdk/bin:$PATH"`).
 
-## コントリビュート / メンテナンス方針
+## Contributing / maintenance policy
 
-バージョニング・サポート範囲・セキュリティ報告・公開ポリシーは
-**[docs/MAINTENANCE.md](docs/MAINTENANCE.md)** にまとめています。
+Versioning, support scope, security reporting, and publication policy:
+**[docs/MAINTENANCE.md](docs/MAINTENANCE.md)**.
 
-## ライセンス
+## License
 
 [MIT](LICENSE)

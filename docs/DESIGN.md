@@ -1,5 +1,9 @@
 # 設計方針: 汎用マルチテナント・ヘッドレスCMSへの進化
 
+> **Note (English)**: this design document is intentionally maintained in
+> Japanese as the project's source of truth and historical record. For an
+> English overview, see the [README](../README.md) and the docs it links to.
+
 > **このドキュメントの位置づけ**
 > 本プロジェクト（BridgeUI CMS）を「単一ポートフォリオ専用のCMS」から「誰でも自分の
 > ウェブサイト用に自由なデータ構造を定義できる汎用ヘッドレスCMS」へ進化させるための設計方針。

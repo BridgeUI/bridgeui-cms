@@ -1,51 +1,56 @@
-# ウェブサイト連携ガイド
+# Website Integration Guide
 
-このドキュメントは、**ウェブサイト（配信側）** から本 CMS のコンテンツを
-読み取って表示するための手順書です。
+[日本語版 / Japanese](website-integration.ja.md)
 
-- SDK の網羅的な API リファレンス → [packages/client/README.md](../packages/client/README.md)
-- Newt からの移行 → [newt-migration.md](newt-migration.md)
-- データ構造・設計の背景 → [DESIGN.md](DESIGN.md)
+How a **website (the delivery side)** reads content from this CMS.
+
+- Full SDK API reference → [packages/client/README.md](../packages/client/README.md)
+- Migrating from Newt → [newt-migration.md](newt-migration.md)
+- Data design background → [DESIGN.md](DESIGN.md) (Japanese)
 
 ---
 
-## 1. 仕組み（配信モデル）
+## 1. How delivery works
 
-- コンテンツは **Firestore に格納**され、`firestore.rules` により
-  **公開・未認証で読み取り可能**（書き込みは管理UIのメンバーのみ）。
-- ウェブサイトは **`@bridgeuidev/cms-client`** を使って読む。これは
-  [`newt-client-js`](https://github.com/Newt-Inc/newt-client-js) 互換の表面を持つ
-  **依存ゼロ・`fetch` だけの読み取り専用 SDK**（Node 18+ / ブラウザ両対応）。
-- **APIトークンは不要**（公開readのため）。Newt の CDN API トークンに相当するものはない。
-- 画像は Firebase Storage 上の公開 URL（`ImageAsset.src`）でそのまま `<img src>` に使える。
+- Content lives in **Firestore** and is **publicly readable without
+  authentication** per `firestore.rules` (writes are restricted to admin
+  members).
+- Websites read it with **`@bridgeuidev/cms-client`** — a
+  [`newt-client-js`](https://github.com/Newt-Inc/newt-client-js)-compatible,
+  **zero-dependency, fetch-only read SDK** (Node 18+ and browsers).
+- **No API token** (reads are public). There is no equivalent of Newt's CDN
+  API token.
+- Images are public Firebase Storage URLs (`ImageAsset.src`) usable directly
+  in `<img src>`.
 
 ```
-ウェブサイト ──@bridgeuidev/cms-client──▶ Firestore REST (公開read) ──▶ コンテンツ
-                                      └─▶ Firebase Storage (公開URL) ──▶ 画像
+website ──@bridgeuidev/cms-client──▶ Firestore REST (public read) ──▶ content
+                                 └─▶ Firebase Storage (public URL) ──▶ images
 ```
 
-## 2. 接続情報の確認
+## 2. Finding your connection values
 
-接続に必要なのは3つの識別子です。
-**管理UIの各 App の「設定・連携」画面**（サイドバー > App > 設定・連携）に、
-コピー用の値・SDK スニペット・REST エンドポイント・モデル一覧がすべて表示されます。
+You need three identifiers. The admin UI shows them all — with copyable
+values, an SDK snippet, a REST endpoint, and the model list — on each app's
+**"Settings & Integration" screen** (sidebar > App > 設定・連携).
 
-| 項目 | 説明 |
+| Value | Meaning |
 |---|---|
-| `projectId` | Firebase プロジェクト ID |
-| `spaceUid` | スペースの識別子（スペース設定画面にも表示） |
-| `appUid` | App の識別子 |
+| `projectId` | Firebase project id |
+| `spaceUid` | space identifier (also on the space settings screen) |
+| `appUid` | app identifier |
 
-> これらは秘密情報ではありません（公開read前提）。ただしハードコードせず、
-> ビルド時の環境変数（例: `NUXT_PUBLIC_FIREBASE_PROJECT_ID`）から渡すことを推奨します。
+> These are not secrets (reads are public by design). Still, prefer passing
+> them through build-time environment variables
+> (e.g. `NUXT_PUBLIC_FIREBASE_PROJECT_ID`) over hardcoding.
 
-## 3. セットアップ
+## 3. Install
 
 ```bash
 npm install @bridgeuidev/cms-client
 ```
 
-## 4. 基本的な使い方
+## 4. Basic usage
 
 ```ts
 import { createClient } from '@bridgeuidev/cms-client'
@@ -56,64 +61,67 @@ const client = createClient({
   appUid: '<app-uid>'
 })
 
-// 一覧（ソート・参照解決つき）
+// list (sorted, with reference resolution)
 const { items, total } = await client.getContents({
   modelUid: 'article',
   query: { order: ['-publishedAt'], depth: 2 }
 })
 
-// 1件だけ（先頭）
+// first item only
 const about = await client.getFirstContent({ modelUid: 'about' })
 
-// ID 指定で1件
+// one item by id
 const one = await client.getContent({ modelUid: 'article', contentId: 'xxxx' })
 ```
 
-### クエリオプション（`query`）
+### Query options (`query`)
 
-| キー | 既定 | 説明 |
+| Key | Default | Meaning |
 |---|---|---|
-| `order` | モデルの既定ソート | Newt形式のソートキー配列。`-` プレフィックスで降順（例 `['-date']`） |
-| `depth` | `1` | `refList` フィールドを何段まで実体解決するか。`0` はID配列のまま |
-| `limit` | 無制限 | ソート後に先頭から取る件数 |
-| `skip` | `0` | ソート後に飛ばす件数 |
+| `order` | the model's default sort | Newt-style sort keys; `-` prefix = descending (e.g. `['-date']`) |
+| `depth` | `1` | how many levels of `refList` fields to resolve; `0` keeps them as ID arrays |
+| `limit` | unlimited | items to take after sorting |
+| `skip` | `0` | items to skip after sorting |
 
-### レスポンス形状
+### Response shapes
 
 ```ts
 // getContents
-{ skip: number, limit: number, total: number, items: T[] }  // total は全件数（ページング前）
+{ skip: number, limit: number, total: number, items: T[] }  // total = full count, pre-pagination
 // getFirstContent → items[0] ?? null
-// getContent      → T | null（存在しなければ null）
+// getContent      → T | null (null when missing)
 ```
 
-型引数を渡せます（`getContents<Article>(...)`）。モデルに対応する interface は
-ウェブサイト側で定義してください（`Content` 型を extends する。SDK README 参照）。
+Type parameters are supported (`getContents<Article>(...)`). Define interfaces
+for your models on the website side (extend the `Content` type — see the SDK
+README).
 
-## 5. モデルと modelUid
+## 5. Models and modelUid
 
-その App にどんなモデル（`modelUid`）があるかは、管理UIの
-「設定・連携」画面のモデル一覧、または「モデル管理」で確認できます。
-各モデルのフィールド構成（uid・型・参照先）はモデルビルダーが正です。
+The models (`modelUid`s) available in an app are listed on the admin's
+"Settings & Integration" screen and under "モデル管理" (model management).
+The model builder is the source of truth for each model's fields (uid, type,
+reference targets).
 
-## 6. フィールド値の形式
+## 6. Field value formats
 
-コンテンツの格納形式は Newt(depth=0) 互換です。
+The storage format is Newt (depth=0) compatible:
 
-- **text / textarea / html / select**: 文字列（html はそのまま `v-html` 等で描画）
-- **number**: 数値、**boolean**: 真偽値、**date**: ISO 8601 文字列
-- **image**: `ImageAsset` オブジェクト
+- **text / textarea / html / select**: strings (render html with `v-html` etc.)
+- **number**: number, **boolean**: boolean, **date**: ISO 8601 string
+- **image**: an `ImageAsset` object
   ```ts
   { _id, src, fileName, fileType, width: number|null, height: number|null, altText: string }
   ```
-  `src` は Firebase Storage の公開URL。そのまま画像表示に使える。
+  `src` is a public Firebase Storage URL, directly usable for display.
 - **imageList**: `ImageAsset[]`
-- **objectList**: プレーンオブジェクトの配列（サブフィールドはモデル定義準拠）
-- **refList**: 参照先コンテンツIDの配列。`depth >= 1` を指定すると実体オブジェクト配列に解決される
-  （`depth: 0` はID文字列配列のまま）
-- **`_sys`**: `{ createdAt, updatedAt }`（ISO 8601 文字列）。`_id` はドキュメントID
+- **objectList**: array of plain objects (subfields per the model definition)
+- **refList**: array of referenced content IDs; with `depth >= 1` it resolves
+  to an array of full objects (`depth: 0` keeps ID strings)
+- **`_sys`**: `{ createdAt, updatedAt }` (ISO 8601 strings). `_id` is the
+  document ID
 
-## 7. Nuxt / Vue での実装例
+## 7. Nuxt / Vue example
 
 ```ts
 // composables/cms.ts
@@ -135,18 +143,22 @@ export const fetchAbout = () =>
   client.getFirstContent<About>({ modelUid: 'about' })
 ```
 
-## 8. Newt からの移行
+## 8. Coming from newt-client-js
 
-newt-client-js からの差分は**ファイル冒頭の import と `createClient` の2ブロックのみ**で、
-各取得関数の呼び出し（`order` / `depth` / `limit` / `skip`）は変更不要です。
-データ移行を含む全手順は [newt-migration.md](newt-migration.md) を、
-コードの before/after は [packages/client/README.md](../packages/client/README.md) を参照してください。
+The diff is **only the import line and the `createClient` block** — the
+fetch calls (`order` / `depth` / `limit` / `skip`) stay unchanged. See
+[newt-migration.md](newt-migration.md) for the full data migration and
+[packages/client/README.md](../packages/client/README.md) for code
+before/after.
 
-## 9. トラブルシューティング
+## 9. Troubleshooting
 
-- **`space "..." not found` / `app "..." not found`**:
-  `projectId` / `spaceUid` / `appUid` のいずれかが誤り。管理UIの「設定・連携」の値と突き合わせる。
-- **画像が表示されない**: `ImageAsset.src` をそのまま使うこと（URL加工不要）。
-- **参照が ID 配列のまま**: `query.depth` を `1` 以上に。
-- **並び順が想定と違う**: `query.order` を明示（省略時はモデルの既定ソート）。
-- 例外は `FirestoreRequestError`（`.status` / `.body` を持つ）。詳細は SDK README 参照。
+- **`space "..." not found` / `app "..." not found`**: one of
+  `projectId` / `spaceUid` / `appUid` is wrong — compare against the
+  "Settings & Integration" screen.
+- **Images not showing**: use `ImageAsset.src` verbatim (no URL rewriting).
+- **References stay as ID arrays**: set `query.depth` to `1` or higher.
+- **Unexpected ordering**: pass `query.order` explicitly (the model's default
+  sort is used when omitted).
+- Errors throw `FirestoreRequestError` (with `.status` / `.body`) — see the
+  SDK README.

@@ -1,91 +1,102 @@
-# セットアップガイド（セルフホスト）
+# Setup Guide (self-hosting)
 
-BridgeUI CMS を自分の Firebase プロジェクト上に立てる手順です。
-**推奨は同梱のプロビジョニングスクリプト（Infrastructure as Code）**。
-何をしているか理解したい場合や失敗時のリカバリのために、手動手順も併記します。
+[日本語版 / Japanese](SETUP.ja.md)
 
-## 前提
+How to stand up BridgeUI CMS on your own Firebase project.
+**The recommended path is the bundled provisioning script (infrastructure as
+code).** Manual steps are included for understanding and for recovery.
 
-| ツール | 用途 | 確認コマンド |
+## Prerequisites
+
+| Tool | Used for | Check |
 |---|---|---|
-| Node.js 18+ | ビルド・スクリプト実行 | `node -v` |
-| firebase CLI | プロジェクト作成・デプロイ | `npx firebase login:list` |
-| gcloud CLI | API 有効化・Auth 設定 | `gcloud config get-value account` |
+| Node.js 18+ | builds and scripts | `node -v` |
+| firebase CLI | project creation, deploys | `npx firebase login:list` |
+| gcloud CLI | enabling APIs, Auth config | `gcloud config get-value account` |
 
-両 CLI に**同じ Google アカウント**でログインしてください
-（`npx firebase login` / `gcloud auth login`）。
+Log in to both CLIs with the **same Google account**
+(`npx firebase login` / `gcloud auth login`).
 
-**課金について**: 新規プロジェクトの Cloud Storage バケット作成には Blaze
-（従量課金）プランが必要です。Google アカウント/組織にデフォルトの請求先が
-あればプロジェクト作成時に自動適用されます。個人サイト規模なら実際の課金は
-ほぼ無料枠に収まります（Firestore 読み取り 5万/日、Storage 5GB など）。
+**Billing**: creating the Cloud Storage bucket on a new project requires the
+Blaze (pay-as-you-go) plan. If your Google account/organization has a default
+billing account it is attached automatically at project creation; otherwise
+link one at https://console.cloud.google.com/billing. A personal-site-sized
+instance typically stays within the free tier (50k Firestore reads/day,
+5 GB Storage, …).
 
-## 方法A: プロビジョニングスクリプト（推奨）
+## Option A: provisioning script (recommended)
 
 ```bash
 git clone <this-repo> && cd <repo>
 npm install
 
-npm run setup:firebase -w scripts -- --project <プロジェクトID> --create
-# 既存プロジェクトを使う場合は --create を外す
-# 東京以外に置くなら --location <ロケーション>（既定: asia-northeast1）
-# 何が実行されるか見るだけ: --dry-run
+npm run setup:firebase -w scripts -- --project <project-id> --create
+# Using an existing project: drop --create
+# Non-Tokyo region: --location <location>   (default: asia-northeast1)
+# See what would run without executing: --dry-run
 ```
 
-スクリプトが行うこと（各ステップは再実行安全）:
+What the script does (every step is safe to re-run):
 
-1. Firebase プロジェクト作成（`--create` 時）
-2. 必要 API の有効化（Firestore / Rules / Hosting / Identity Toolkit / Storage）
-3. Firestore データベース作成（Native モード）
-4. デフォルト Storage バケット作成（`<プロジェクトID>.firebasestorage.app`）
-5. Firebase Auth 初期化 + メール/パスワード有効化
-6. Web アプリ登録 → `admin/.env.production` を自動生成
-7. `.firebaserc` をプロジェクトに向ける
-8. ビルドして rules・インデックス・Hosting をデプロイ
+1. Creates the Firebase project (with `--create`)
+2. Enables the required APIs (Firestore / Rules / Hosting / Identity Toolkit / Storage)
+3. Creates the Firestore database (Native mode)
+4. Provisions the default Storage bucket (`<project-id>.firebasestorage.app`)
+5. Initializes Firebase Auth and enables email/password sign-in
+6. Registers a web app and generates `admin/.env.production`
+7. Points `.firebaserc` at the project
+8. Builds and deploys the rules, indexes, and Hosting
 
-完了後、`https://<プロジェクトID>.web.app` を開いてサインアップしてください。
-最初のユーザーがスペースを作成して owner になります。
+Then open `https://<project-id>.web.app` and sign up. The first user creates
+a space and becomes its owner.
 
-**Google サインイン（任意）**: [Firebase コンソールの Authentication > Sign-in method](https://console.firebase.google.com/)
-で Google を有効化（1クリック、OAuth クライアントは自動生成）。
+**Google sign-in (optional)**: enable the Google provider in the
+[Firebase console, Authentication > Sign-in method](https://console.firebase.google.com/)
+(one click; the OAuth client is generated automatically).
 
-## 方法B: 手動セットアップ
+## Option B: manual setup
 
-スクリプトと同じことをコンソール/CLI で行う場合:
+The same thing through the console/CLI:
 
-1. https://console.firebase.google.com で新規プロジェクト作成
-2. **Firestore**（Native モード）と **Storage** を有効化（ロケーションは後から変更不可）
-3. **Authentication** で メール/パスワード（+必要なら Google）を有効化
-4. Web アプリを追加し、構成値を `admin/.env.production` に記入
-   （`admin/.env.example` の形式で、`VITE_USE_EMULATORS=false`）
-5. `.firebaserc` の `default` をプロジェクト ID に変更（`npx firebase use <id>`）
-6. デプロイ:
+1. Create a project at https://console.firebase.google.com
+2. Enable **Firestore** (Native mode) and **Storage** (locations cannot be
+   changed later)
+3. In **Authentication**, enable email/password (and Google if you want)
+4. Add a web app and copy its config into `admin/.env.production`
+   (use the format of `admin/.env.example`, with `VITE_USE_EMULATORS=false`)
+5. Point `.firebaserc` at your project id (`npx firebase use <id>`)
+6. Deploy:
 
 ```bash
 npm run build
 npx firebase deploy --only firestore,storage,hosting
 ```
 
-## トラブルシューティング
+## Troubleshooting
 
 - **`Cloud Firestore API has not been used ... or it is disabled`**:
-  API 有効化の伝播待ち。1〜2分待って再実行（スクリプトは自動リトライします）
-- **Storage バケット作成が 403/400**: Blaze プラン未設定。
-  `https://console.firebase.google.com/project/<ID>/usage/details` で請求先をリンクして再実行
-- **`gs://<ID>.appspot.com` を自分で作ろうとして「ドメイン所有確認」エラー**:
-  新規プロジェクトのデフォルトバケットは `.firebasestorage.app` です。
-  スクリプト（または Firebase コンソールの Storage 有効化）を使ってください
-- **エミュレータが起動しない（macOS）**: システム Java 8 が原因。
-  `brew install openjdk` して `PATH="/opt/homebrew/opt/openjdk/bin:$PATH"` を通す
-- **admin にログインできたがスペースが作れない**: rules が未デプロイの可能性。
-  `npx firebase deploy --only firestore` を再実行
+  API enablement is still propagating. Wait 1–2 minutes and retry (the script
+  retries automatically)
+- **Storage bucket creation returns 403/400**: the Blaze plan is not set up.
+  Link a billing account at
+  `https://console.firebase.google.com/project/<id>/usage/details` and re-run
+- **"Domain ownership verification" error creating `gs://<id>.appspot.com`
+  yourself**: new projects use `.firebasestorage.app` default buckets. Use the
+  script (or enable Storage in the Firebase console) instead
+- **Emulators won't start (macOS)**: the system Java 8 is the cause.
+  `brew install openjdk` and put it on `PATH`
+  (`PATH="/opt/homebrew/opt/openjdk/bin:$PATH"`)
+- **Signed in to the admin but can't create a space**: the rules may not be
+  deployed. Re-run `npx firebase deploy --only firestore`
 
-## 運用のヒント
+## Operating tips
 
-- **ローカル検証**: `firebase emulators:start` + `VITE_USE_EMULATORS=true npm run dev`。
-  本番に触らずすべての機能を試せます
-- **管理 UI の更新**: リポジトリを pull → `npm run build` →
+- **Local rehearsal**: `firebase emulators:start` +
+  `VITE_USE_EMULATORS=true npm run dev` exercises every feature without
+  touching production
+- **Updating the admin UI**: pull → `npm run build` →
   `npx firebase deploy --only hosting`
-- **rules の更新**: `npx firebase deploy --only firestore,storage`
-- **バックアップ**: Firestore は `gcloud firestore export`（要 Blaze）、
-  もしくは小規模なら管理 UI からモデルごとに確認できる程度のデータ量を推奨（DESIGN.md の非目標参照）
+- **Updating rules**: `npx firebase deploy --only firestore,storage`
+- **Backups**: `gcloud firestore export` (requires Blaze), or keep the data
+  small enough to eyeball per model in the admin (see the non-goals in
+  DESIGN.md)

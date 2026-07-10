@@ -1,89 +1,95 @@
-# Newt からの移行ガイド
+# Migrating from Newt
 
-[Newt](https://www.newt.so/)（2026年10月サービス終了）のスペースを
-BridgeUI CMS へ移行する手順です。**モデル定義・全コンテンツ・全画像**を、
-コンテンツ ID を維持したまま取り込みます。
+[日本語版 / Japanese](newt-migration.ja.md)
 
-> まだの場合は先に [docs/SETUP.md](SETUP.md) で自分の Firebase プロジェクトを
-> 立ててください。以降のコマンドはこのリポジトリのルートで実行します。
+How to migrate a [Newt](https://www.newt.so/) space (service ends October
+2026) to BridgeUI CMS. **Model definitions, every content item, and every
+image** come across with content IDs preserved.
 
-## 対応マッピング
+> If you haven't yet, first stand up your own Firebase project with
+> [docs/SETUP.md](SETUP.md). Run the commands below from the repository root.
+
+## Concept mapping
 
 | Newt | BridgeUI CMS |
 |---|---|
-| Space | スペース（spaceUid） |
-| App | App（appUid） |
-| モデル / フィールド | モデル / フィールド（同じ11タイプ語彙） |
-| コンテンツの `_id` / `_sys` | そのまま維持 |
-| アセット | Firebase Storage + メディアライブラリ |
-| CDN API + トークン | Firestore REST 公開読み取り（トークン不要） |
-| newt-client-js | [@bridgeuidev/cms-client](https://www.npmjs.com/package/@bridgeuidev/cms-client)（互換表面） |
+| Space | space (`spaceUid`) |
+| App | app (`appUid`) |
+| models / fields | models / fields (same 11-type vocabulary) |
+| content `_id` / `_sys` | preserved as-is |
+| assets | Firebase Storage + media library |
+| CDN API + token | public Firestore REST reads (no token) |
+| newt-client-js | [@bridgeuidev/cms-client](https://www.npmjs.com/package/@bridgeuidev/cms-client) (compatible surface) |
 
-## 手順
+## Steps
 
-### 0. 必要なもの
+### 0. What you need
 
-- Newt の **spaceUid / appUid**（管理画面の URL に含まれる）
-- Newt の **CDN API トークン**（スペース設定 > API キー）
-- モデル uid の一覧（管理画面のモデル一覧で確認）
+- Your Newt **spaceUid / appUid** (visible in the admin URL)
+- A Newt **CDN API token** (space settings > API keys)
+- The list of model uids (from the model list in the Newt admin)
 
-**Newt がサービス終了する前に、必ずステップ1のエクスポートを実行して
-出力ディレクトリを保管してください。これがバックアップを兼ねます。**
+**Run the export in step 1 before Newt shuts down and keep the output
+directory safe — it doubles as your backup.**
 
-### 1. Newt からエクスポート
+### 1. Export from Newt
 
 ```bash
 npm run export:newt -w scripts -- \
-  --space <spaceUid> --app <appUid> --token <CDNトークン> \
+  --space <spaceUid> --app <appUid> --token <CDN token> \
   --models model1,model2,model3
 ```
 
-- 全コンテンツ（JSON）と全画像が `scripts/export/` に保存されます（`--out <dir>` で変更可）
-- フィールド型は depth=0/1 のレスポンス比較から自動推定され、`manifest.json` に記録されます
-  （image / imageList / refList を判別。text/textarea/html の区別は推定不能なので text になります —
-  あとでモデルビルダーで直せます）
+- All content (JSON) and all images are saved to `scripts/export/`
+  (change with `--out <dir>`)
+- Field types are inferred by comparing depth=0 and depth=1 responses and
+  recorded in `manifest.json` (image / imageList / refList are detected;
+  text vs textarea vs html cannot be told apart, so they land as text —
+  adjustable later in the model builder)
 
-### 2. Firebase へインポート
+### 2. Import into Firebase
 
 ```bash
 npm run import:firebase -w scripts
 ```
 
-画像が Storage にアップロードされ、コンテンツが Firestore に書き込まれます。
-件数の検証つき・再実行安全です。
+Images are uploaded to Storage and content is written to Firestore, with
+count verification. Safe to re-run.
 
-### 3. スペースを作成してモデル定義を投入
+### 3. Create the space and seed the model definitions
 
-先に管理 UI（`https://<プロジェクトID>.web.app`）でサインアップしておき、
-そのメールアドレスを指定します:
+Sign up in the admin UI (`https://<project-id>.web.app`) first, then use that
+email address:
 
 ```bash
 npm run seed:space -w scripts -- \
   --owner-email <you@example.com> \
-  --space-uid <spaceUid> --space-name "<スペース名>" \
-  --app-uid <appUid> --app-name "<App名>" \
+  --space-uid <spaceUid> --space-name "<space name>" \
+  --app-uid <appUid> --app-name "<app name>" \
   --models-from-manifest
 ```
 
-`--models-from-manifest` が manifest.json のフィールド定義からモデルを生成します
-（titleField は最初の text フィールド、既定ソートは未設定 — 管理 UI のモデルビルダーで調整可）。
+`--models-from-manifest` generates the models from the field definitions in
+manifest.json (titleField defaults to the first text field, default sort is
+left empty — both adjustable in the admin model builder).
 
-### 4. 画像パスの最終化
+### 4. Finalize image paths
 
 ```bash
 npm run migrate:assets -w scripts -- --space-uid <spaceUid>
 ```
 
-画像をスペース配下の Storage パスへ移し、全コンテンツ内の画像 URL を書き換えます
-（再実行安全。確認後に `--delete-old` で旧パスを掃除できます）。
+Moves the binaries under the space's Storage path and rewrites every image
+URL embedded in content (safe to re-run; clean up the old paths afterwards
+with `--delete-old`).
 
-### 5. 管理 UI で確認
+### 5. Check in the admin UI
 
-スペースを開き、モデル・コンテンツ・画像が揃っていることを確認してください。
-フィールドの型（html にしたい text など）・label・titleField・既定ソートは
-モデルビルダーで調整できます。
+Open the space and verify models, content, and images. Field types (e.g. a
+text you want as html), labels, title fields, and default sorts can all be
+adjusted in the model builder.
 
-### 6. サイト側の切り替え
+### 6. Switch your website
 
 ```bash
 npm uninstall newt-client-js
@@ -95,23 +101,24 @@ npm install @bridgeuidev/cms-client
 +import { createClient } from '@bridgeuidev/cms-client'
 
  const client = createClient({
-   spaceUid: '<spaceUid>',   // Newt と同じ値
+   spaceUid: '<spaceUid>',   // same value as Newt
 -  token: '...',
 +  projectId: '<firebase-project-id>',
 +  appUid: '<appUid>'
  })
 ```
 
-`getContents` / `getFirstContent` の呼び出し（`order` / `depth` / `limit` / `skip`）は
-そのまま動きます。詳細は [website-integration.md](website-integration.md) と
-[packages/client/README.md](../packages/client/README.md) を参照。
+`getContents` / `getFirstContent` calls (`order` / `depth` / `limit` / `skip`)
+keep working unchanged. See [website-integration.md](website-integration.md)
+and [packages/client/README.md](../packages/client/README.md).
 
-## 補足
+## Notes
 
-- **エミュレータでリハーサル可能**: `firebase emulators:start` を起動し、
-  各スクリプトに `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` 等を付けて流すと
-  本番に触らず全手順を試せます（詳細は [scripts/README.md](../scripts/README.md)）
-- **下書きコンテンツ**: CDN API はデフォルトで公開コンテンツのみ返すため、
-  移行されるのは公開済みコンテンツです
-- **移行できないもの**: Newt の Webhook 設定、App テンプレート、メンバー一覧
-  （メンバーは移行後に管理 UI から招待し直してください）
+- **Rehearse on the emulators**: start `firebase emulators:start` and run each
+  script with `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` etc. to walk the whole
+  migration without touching production (details in
+  [scripts/README.md](../scripts/README.md), Japanese)
+- **Drafts**: the CDN API returns published content only, so that is what
+  migrates
+- **Not migrated**: Newt webhook settings, app templates, and the member list
+  (re-invite members from the admin UI after migrating)

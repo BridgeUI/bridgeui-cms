@@ -1,80 +1,103 @@
-# メンテナンス方針
+# Maintenance Policy
 
-このプロジェクトを OSS として公開・維持するためのポリシー。
-設計そのもののロードマップは [DESIGN.md](DESIGN.md) を正とする。
+[日本語版 / Japanese](MAINTENANCE.ja.md)
 
-最終更新: 2026-07-10
+Policies for maintaining this project as open source. The design roadmap
+itself lives in [DESIGN.md](DESIGN.md) (Japanese — the project's source of
+truth).
 
-## プロジェクトの位置づけ
+Last updated: 2026-07-10
 
-- **対象**: 個人〜小規模チームのウェブサイト。巨大データのスケール最適化は非目標（DESIGN.md §2）
-- **提供形態**: セルフホストのみ。ホスティング付きの SaaS は提供しない
-- **メンテナンス体制**: 個人メンテナのベストエフォート。SLA はない
+## Positioning
 
-## バージョニングとリリース
+- **Audience**: personal to small-team websites. Scale optimization for huge
+  datasets is a non-goal (DESIGN.md §2)
+- **Distribution**: self-hosted only. No hosted SaaS is offered
+- **Maintenance**: best-effort by an individual maintainer. No SLA
 
-- **npm パッケージ `@bridgeuidev/cms-client`**: semver。
-  0.x の間はマイナーで破壊的変更があり得る（変更時は README に移行メモを書く）。
-  リリース手順: バージョン更新 → `npm publish -w packages/client`
-  （`prepublishOnly` がビルドする。2FA の OTP が必要）
-- **管理 UI / rules**: リポジトリの main が最新安定。セルフホスト各位が
-  任意のタイミングで `git pull` → `npm run build` → `firebase deploy`
-- **`packages/schema`**: 内部パッケージ（client の dist に同梱）。単体公開しない
+## Versioning and releases
 
-## 互換性ポリシー（最重要）
+- **npm package `@bridgeuidev/cms-client`**: semver. While on 0.x, minor
+  releases may contain breaking changes (migration notes go in the README).
+  Release procedure: bump version → `npm publish -w packages/client`
+  (`prepublishOnly` builds; requires a 2FA OTP)
+- **Admin UI / rules**: `main` is the latest stable. Self-hosters update at
+  their own pace with `git pull` → `npm run build` → `firebase deploy`
+- **`packages/schema`**: internal (bundled into the client's dist). Not
+  published separately
 
-1. **コンテンツの格納形式（フィールドの JSON 形状）は不変**（DESIGN.md §11）。
-   これを壊す変更は本プロジェクトでは行わない
-2. **Firestore レイアウト**（`spaces/{spaceId}/apps/{appId}/...`）の変更は
-   メジャー扱いとし、移行スクリプトを必ず同梱する
-3. **SDK の表面**は newt-client-js 互換を維持する
-4. rules の変更はセルフホスト側の再デプロイが必要なため、CHANGELOG/リリースノートに明記する
+## Compatibility policy (most important)
 
-## 個人情報・インスタンス固有情報の扱い（公開リポジトリの衛生）
+1. **The content storage format (field JSON shapes) never changes**
+   (DESIGN.md §11). Changes that break it are out of scope for this project
+2. Changes to the **Firestore layout** (`spaces/{spaceId}/apps/{appId}/...`)
+   are treated as major and must ship with a migration script
+3. The **SDK surface** stays newt-client-js compatible
+4. Rules changes require self-hosters to redeploy — call them out explicitly
+   in changelogs/release notes
 
-- **コミット禁止**: `scripts/export/`（実データ・画像）、`admin/.env*`（`.env.example` 除く）、
-  サービスアカウント鍵。これらは .gitignore 済み — **gitignore を緩めないこと**
-- `.firebaserc` はインスタンス固有だがシークレットではない（プロジェクト ID のみ）。
-  fork 利用者は `firebase use` で自分の ID に置き換える
-- ドキュメントにはインスタンス固有の値（プロジェクト ID・スペース名・個人のURL等）を書かない。
-  接続値の案内は「管理 UI の設定・連携画面を見る」へ誘導する
-- 例外: `packages/schema` のサンプルモデル（ポートフォリオ用テンプレート）と
-  SDK の deprecated フォールバック（`yuji/profile`）は初期インスタンス由来の
-  歴史的経緯として残っている。**v1 でフォールバックは削除予定**（下記 Known cleanups）
-- DESIGN.md は設計の歴史的経緯（v0 が特定の個人サイトの移行として始まったこと）を
-  記録として保持する。これは意図的
+## Documentation languages
 
-## セキュリティ
+- README and the docs in `docs/` are **English-primary with Japanese
+  mirrors** (`*.ja.md`). Update both when changing either
+- **DESIGN.md is Japanese-only by design** — it is the historical design
+  record and the source of truth for implementation sessions
 
-- 脆弱性の報告は **公開 Issue にせず**、リポジトリの Security Advisories
-  （GitHub の Private vulnerability reporting）またはメンテナへの直接連絡で
-- 特に対象: firestore.rules / storage.rules の認可バイパス、
-  spaceUid 予約の横取り、招待フローのなりすまし
-- rules の変更 PR は、エミュレータでの攻撃ケーステスト
-  （DESIGN.md §12 に記録された 21 ケース相当）を通すこと
+## Personal / instance-specific data (public repo hygiene)
 
-## Issue / PR の受け入れ基準
+- **Never commit**: `scripts/export/` (real content and images),
+  `admin/.env*` (except `.env.example`), service-account keys. All are
+  gitignored — **do not loosen the gitignore**
+- `.firebaserc` is instance-specific but not secret (project id only).
+  Forks replace it via `firebase use`
+- Docs must not contain instance-specific values (project ids, space names,
+  personal URLs). Point readers at the admin's "Settings & Integration"
+  screen instead
+- Exceptions kept deliberately: the sample portfolio template in
+  `packages/schema` and the SDK's deprecated `yuji/profile` fallback are
+  artifacts of the original instance. **The fallback is scheduled for removal
+  in v1** (see Known cleanups)
+- DESIGN.md keeps the historical context (v0 began as a migration of the
+  author's personal site). This is intentional
 
-- **歓迎**: バグ修正、rules の堅牢化、Newt 移行の互換性向上、ドキュメント改善、
-  DESIGN.md のロードマップ（Phase 3: draft/published・配信トークン、Phase 4: WYSIWYG 等）に沿う機能
-- **原則受け入れない**: ヘッドレスから外れるテーマ/レンダリング機能、
-  大規模スケール対応、課金・プラン管理（DESIGN.md §2 の非目標）
-- 設計に関わる変更は、まず DESIGN.md の更新を含めて提案すること
-  （「実装セッションはこのドキュメントを正とする」運用のため）
+## Security
 
-## Known cleanups（既知の負債）
+- Report vulnerabilities **privately** — GitHub Security Advisories (private
+  vulnerability reporting) or direct contact with the maintainer — not public
+  issues
+- Especially: authorization bypasses in firestore.rules / storage.rules,
+  spaceUid reservation takeovers, invitation-flow impersonation
+- PRs that change rules must pass the emulator attack-case tests (the 21
+  cases recorded in DESIGN.md §12)
 
-- SDK / admin の `yuji/profile` 互換フォールバックと旧 URL リダイレクト:
-  初期インスタンスの移行猶予のためのもの。**v1.0 で削除**
-- `packages/schema` の npm スコープ名（`@portfolio-cms/schema`）:
-  内部専用のため実害はないが、いずれ `@bridgeuidev/cms-schema` へ改名
-- html フィールドはサニタイズなしの `v-html` 描画（書けるのは信頼済みメンバーのみ、
-  という前提。DESIGN.md §6）。公開範囲を広げる場合は Phase 4 で要再検討
+## Issues / PR acceptance
 
-## リポジトリ公開前チェックリスト
+- **Welcome**: bug fixes, rules hardening, Newt-migration compatibility
+  improvements, documentation, and features aligned with the DESIGN.md
+  roadmap (Phase 3: draft/published + delivery tokens, Phase 4: WYSIWYG, …)
+- **Generally declined**: theming/rendering features that abandon headless,
+  large-scale optimizations, billing/plan management (non-goals, DESIGN.md §2)
+- Design-level changes should be proposed together with a DESIGN.md update
+  (implementation follows that document)
 
-- [x] `scripts/export/`・`.env*`・デバッグログが untracked かつ git 履歴に存在しない
-      （2026-07-10 に `git log --all` で確認済み — 履歴書き換え不要）
-- [ ] GitHub リポジトリを public に変更し、Private vulnerability reporting を有効化
-- [ ] リポジトリの Description / Topics（headless-cms, firebase, newt）を設定
-- [ ] npm パッケージの `repository` URL が公開リポジトリと一致していることを確認
+## Known cleanups (accepted debt)
+
+- The SDK/admin `yuji/profile` compatibility fallback and legacy URL
+  redirects exist as a migration grace period for the original instance.
+  **Remove in v1.0**
+- The internal npm scope of `packages/schema` (`@portfolio-cms/schema`):
+  harmless (never published) but will eventually be renamed to
+  `@bridgeuidev/cms-schema`
+- html fields render via `v-html` without sanitization (acceptable under the
+  "only trusted members can write" premise, DESIGN.md §6). Revisit in Phase 4
+  if the write surface widens
+
+## Pre-publication checklist
+
+- [x] `scripts/export/`, `.env*`, and debug logs are untracked and absent
+      from git history (verified with `git log --all` on 2026-07-10 — no
+      history rewrite needed)
+- [ ] Make the GitHub repository public and enable private vulnerability
+      reporting
+- [ ] Set the repository description / topics (headless-cms, firebase, newt)
+- [ ] Confirm the npm package's `repository` URL matches the public repo
