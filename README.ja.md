@@ -8,12 +8,12 @@
 コンテンツを入稿する。サイト側は依存ゼロの SDK（または素の REST）で公開読み取り。
 サーバーの運用は不要で、Firebase（Firestore / Storage / Hosting / Auth）だけで完結します。
 
-## Newt へのリスペクトと、その後継として
+## Newt へのリスペクト
 
 このプロジェクトは、国産ヘッドレス CMS **[Newt](https://www.newt.so/)**（2026年10月サービス終了）から
 大きな影響を受けて生まれました。Space > App > モデル > フィールドという構造、
 アセットの扱い、`depth` による参照解決といった Newt の優れた設計をそのまま踏襲し、
-**Newt ユーザーがそのまま移行できる後継**であることを目指しています。
+**Newt ユーザーがそのまま移行できる受け皿のひとつ**であることを目指しています。
 
 - **[newt-client-js](https://github.com/Newt-Inc/newt-client-js) 互換の SDK** —
   サイト側の書き換えは import と `createClient` の数行だけ

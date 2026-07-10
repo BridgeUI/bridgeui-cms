@@ -9,13 +9,13 @@ and start writing. Your website reads the content through a zero-dependency
 SDK (or plain REST) — no servers to run, nothing but Firebase
 (Firestore / Storage / Hosting / Auth).
 
-## A tribute to Newt — and a successor
+## A tribute to Newt
 
 This project grew out of deep respect for **[Newt](https://www.newt.so/)**,
 the Japanese headless CMS that shuts down in October 2026. It deliberately
 inherits Newt's excellent design — the Space > App > Model > Field hierarchy,
-asset handling, and `depth`-based reference resolution — and aims to be a
-**drop-in successor that Newt users can migrate to as-is**:
+asset handling, and `depth`-based reference resolution — and aims to be
+**a place Newt users can migrate to as-is**:
 
 - **[newt-client-js](https://github.com/Newt-Inc/newt-client-js)-compatible SDK** —
   switching a site takes a few lines (the import and `createClient`)
