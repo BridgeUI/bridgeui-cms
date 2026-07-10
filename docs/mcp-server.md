@@ -9,8 +9,8 @@ two ways, sharing the same tools and validation core:
   Desktop on your machine. Source and full API reference:
   [`packages/mcp`](../packages/mcp/README.md).
 - **Remote (Streamable HTTP)**: a Cloud Functions endpoint (`functions/`) you
-  can register as a **claude.ai custom connector** — see
-  [Remote MCP](#remote-mcp-claudeai-custom-connectors) below.
+  register in **claude.ai** — log in with your CMS account over OAuth, or use a
+  space token for automation. See [Remote MCP](#remote-mcp-claudeai) below.
 
 ## What it can do
 
@@ -135,63 +135,97 @@ Restart the client after editing the config.
 - Content validation is client-side (as in the admin); `firestore.rules` is the
   security boundary.
 
-## Remote MCP (claude.ai custom connectors)
+## Remote MCP (claude.ai)
 
 claude.ai cannot launch a local stdio process, so the repo also ships a
 **remote MCP endpoint** as a Cloud Functions v2 function (`functions/`,
 function name `mcp`, region `asia-northeast1`, Streamable HTTP, stateless).
-It exposes the same tools as the stdio server.
+It exposes the same tools as the stdio server, served under your Firebase
+**Hosting** domain so the OAuth discovery documents can sit at the domain root
+(`firebase.json` rewrites `/mcp/**`, `/oauth/**` and `/.well-known/oauth-*` to
+the `mcp` function).
 
 Deploy it to your Firebase project (requires the Blaze plan):
 
 ```bash
-firebase deploy --only functions,firestore
+firebase deploy --only functions,firestore,hosting
+# and set the (public) Firebase Web API key the login page uses:
+firebase functions:secrets:set CMS_WEB_API_KEY   # or an env var — see below
 ```
 
 (`firestore` is included because the endpoint needs the `apiKeys.tokenHash`
-collection-group index and the updated rules from this repo.)
+collection-group index and the updated rules; `hosting` publishes the rewrites.)
 
 ### Endpoints
 
 | URL | Access | Tools |
 | --- | ------ | ----- |
-| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp` | public (reads are public anyway) | `list_models` / `get_contents` / `get_content` — every tool takes `spaceUid` and `appUid` arguments (multi-tenant) |
-| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>` | space token | read **and** `create_content` / `update_content` / `delete_content`, scoped to the token's space; tools take an `appUid` argument |
+| `https://<project-id>.web.app/mcp/user` | **OAuth login (recommended)** — log in with your CMS account | read **and** `create_content` / `update_content` / `delete_content`; writes use **your own** membership. Tools take `spaceUid` + `appUid` |
+| `https://<project-id>.web.app/mcp` | public (reads are public anyway) | `list_models` / `get_contents` / `get_content` — every tool takes `spaceUid` + `appUid` (multi-tenant) |
+| `https://<project-id>.web.app/mcp/t/<token>` | space token (headless/automation) | read **and** write, scoped to the token's space; tools take `appUid` |
 
-### Space tokens
+### Recommended: log in with OAuth (`/mcp/user`)
 
-Write access uses per-space API tokens stored as sha256 hashes under
-`spaces/{spaceId}/apiKeys/{keyId}` (clients can never read or write them —
-`firestore.rules` denies all access; only the Functions runtime, via the Admin
-SDK, verifies them). Issue one with:
+The `/mcp/user` endpoint implements the **MCP-spec OAuth 2.1** authorization
+flow (PKCE, dynamic client registration, RFC 9728 / RFC 8414 discovery). You
+paste one URL and log in with your CMS account — no token to copy or leak.
+
+1. claude.ai → **Settings → Connectors → Add custom connector**
+2. Paste `https://<project-id>.web.app/mcp/user` and click **Connect**.
+3. A login page opens: sign in with **Google** or **email/password** (the same
+   CMS account you use in the admin) and approve the access request.
+4. Writes are authorized **per request** by your `members/{uid}` role: you can
+   write to any space where you are an **owner/editor**, and reads work
+   everywhere (reads are public). No per-space token to manage.
+
+How it works: claude.ai discovers the OAuth server from a `401` +
+`WWW-Authenticate` on `/mcp/user`, registers itself, sends you to
+`/oauth/authorize`, and exchanges the resulting code at `/oauth/token` for a
+short-lived access token (1 h) plus a rotating refresh token (90 d). Only
+sha256 **hashes** of tokens are stored (`oauthTokens` / `oauthRefreshTokens`);
+the login page sends a Firebase **ID token** to the server, which the Admin SDK
+verifies — your password is never shared with Claude.
+
+**Deploy note:** the login page needs the Firebase Web **API key** (a public
+identifier, not a secret) to run the Firebase SDK. Provide it to the function
+as `CMS_WEB_API_KEY` (a functions env var / secret, or a `functions/.env`
+entry). `authDomain` is derived from the project id. Optionally set
+`CMS_DISPLAY_NAME` to brand the login page.
+
+### Alternative: space tokens (headless / automation)
+
+For non-interactive use (CI, scripts, a shared automation account) there are
+per-space API tokens — no login, but the token rides in the URL. They are
+stored as sha256 hashes under `spaces/{spaceId}/apiKeys/{keyId}` (clients can
+never read or write them — `firestore.rules` denies all access; only the
+Functions runtime, via the Admin SDK, verifies them). Issue one with:
 
 ```bash
 cd scripts
-node create-space-token.mjs --space-uid <your-space> --label "claude.ai"
+node create-space-token.mjs --space-uid <your-space> --label "automation"
 # list / revoke:
 node create-space-token.mjs --space-uid <your-space> --list
 node create-space-token.mjs --space-uid <your-space> --revoke <keyId>
 ```
 
-The script prints the plaintext token and the full connector URL **once**;
-only the hash is stored, so save the URL somewhere safe.
-
-### Register in claude.ai
-
-1. claude.ai → **Settings → Connectors → Add custom connector**
-2. Paste the URL:
-   - read-only: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp`
-   - read/write: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>`
-3. No further authentication is needed (the token, if any, is in the URL).
+The script prints the plaintext token and the full connector URL
+(`https://<project-id>.web.app/mcp/t/<token>`) **once**; only the hash is
+stored, so save the URL somewhere safe. Register it in claude.ai the same way
+(no further authentication needed — the token is in the URL).
 
 ### Remote security notes
 
-- **The token URL is a secret.** The token rides in the URL path (claude.ai
-  custom connectors cannot send custom headers), so anyone with the URL can
-  write to that space. Share it only with the connector configuration;
-  revoke with `--revoke` if it leaks (revocation takes effect within ~60s).
-- Tokens are scoped to **one space** in code: the Functions runtime resolves
-  the space from the token and never touches paths outside it.
+- **Prefer OAuth.** With `/mcp/user` there is no long-lived secret in the URL;
+  access is bound to your account and your membership, and tokens are short
+  lived + rotated.
+- **A space-token URL is a secret.** The token rides in the URL path (claude.ai
+  cannot send custom headers), so anyone with the URL can write to that space.
+  Share it only with the connector configuration; revoke with `--revoke` if it
+  leaks (revocation takes effect within ~60s).
+- OAuth writes and space-token writes are both scoped in code (the Admin SDK
+  bypasses `firestore.rules`): the runtime resolves the target space and never
+  touches paths outside it, and OAuth additionally checks your `members/{uid}`
+  role before every write.
 - Writes are validated with the same `validateContent` core as the stdio
   server and the admin UI.
 - The read-only endpoint exposes nothing that isn't already publicly readable

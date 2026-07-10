@@ -179,6 +179,25 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------------
+    // OAuth 2.1 認可サーバー用のルートコレクション（リモート MCP の /mcp/user）。
+    // クライアント登録・認可コード・アクセス/リフレッシュトークン（ハッシュのみ）を
+    // 保持する。照合・発行は Cloud Functions（Admin SDK = rules バイパス）だけが
+    // 行うため、クライアントからは全 deny（明示 match）。
+    // ---------------------------------------------------------------------
+    match /oauthClients/{clientId} {
+      allow read, write: if false;
+    }
+    match /oauthCodes/{code} {
+      allow read, write: if false;
+    }
+    match /oauthTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+    match /oauthRefreshTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------------------
     // v0 レガシーパス: Portfolio-v2 の新レイアウト移行が完了するまで
     // read のみ残す（write は Phase 2 で廃止）
     // ---------------------------------------------------------------------

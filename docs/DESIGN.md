@@ -347,3 +347,57 @@ Phase 3「Cloud Functions 配信API + スペーストークン」を、claude.ai
   list_models/get_contents、正トークンでの create/update/delete と
   validateContent 拒否、誤トークン 401、失効（--revoke）後 401、
   別スペーストークンの write 不達 — すべて確認済み。
+
+### リモート MCP の OAuth 2.1 認可での決着（2026-07-10 追記）
+
+claude.ai の「Connect」ボタン → CMS アカウントでログイン → 本人の membership で
+read/write、を実現するため、`mcp` 関数内に **MCP 仕様の OAuth 2.1 認可サーバー**を
+同居させた（`functions/src/oauth.ts`）。推奨アクセスは `POST /mcp/user`。既存 2 系統
+（未認証 read-only `POST /mcp`、スペーストークン `POST /mcp/t/{token}`）は互換維持し、
+スペーストークンは「ヘッドレス/自動化用」に位置づけを変更。
+
+**Hosting 配下で配信**（`firebase.json` の rewrites）:
+- cloudfunctions.net のパス構造では RFC 9728/8414 の well-known をドメイン直下に
+  置けないため、`/mcp`・`/mcp/**`・`/oauth/**`・`/.well-known/oauth-*` を（catch-all
+  `**` より前に）`mcp` 関数へ rewrite。正規の MCP URL は
+  `https://<project-id>.web.app/mcp/user`。関数は Hosting 経由（`/mcp/...`）でも
+  直叩き（`/...`）でもパスを正規化して同じルートに解決する（`oauth.mcpPath`）。
+
+**トークン・コード設計**:
+- access token（32B 乱数、TTL 1h）と refresh token（同 90 日、**ローテーション**:
+  使用時に旧を失効し新規発行）は **sha256 ハッシュのみ**をドキュメント ID として
+  `oauthTokens/{hash}` / `oauthRefreshTokens/{hash}` に保存。Bearer 検証はハッシュで
+  直接 get（60 秒インメモリキャッシュ）。
+- 認可コード（`oauthCodes/{code}`、10 分・ワンタイム）は使用時に delete して単回性を
+  担保。**PKCE S256 必須**（`code_verifier` の sha256 base64url が `code_challenge`
+  と一致することを検証）。
+- DCR（`POST /oauth/register`、RFC 7591、認証不要）は **public client**（secret なし・
+  `token_endpoint_auth_method: none`）。`redirect_uris` は https または
+  `http://localhost` / `http://127.0.0.1`（任意ポート）のみ許可。
+- コレクション `oauthClients` / `oauthCodes` / `oauthTokens` / `oauthRefreshTokens`
+  はルートに置き、`firestore.rules` で **read/write とも全 deny**（Admin SDK のみが
+  触る）。TTL ポリシーはなく、期限切れは都度チェック + 遭遇時 delete で済ませる。
+
+**ログイン画面**（`GET /oauth/authorize` が HTML を直接返す）:
+- Firebase Web SDK（compat CDN）で **Google ポップアップ + メール/パスワード**
+  サインイン。Web 設定のうち apiKey は公開値だが、関数 env `CMS_WEB_API_KEY` で
+  受ける（`authDomain` はプロジェクト ID から導出）。日本語 + 英語併記の承認 UI。
+- サインイン成功で得た Firebase **ID トークン**を `POST /oauth/approve` に送り、
+  Admin SDK（`verifyIdToken`）で uid を確定 → 認可コードを発行して
+  `redirect_uri?code=...&state=...` を JSON で返し、画面 JS が遷移する。
+
+**認可モデル（write ツール）**:
+- `/mcp/user` は read（公開・`RestContentStore`）と write（`AdminContentStore`）を
+  多テナントで登録。write は呼び出しごとに `spaceUid` → `spaceId` を解決し、
+  `spaces/{spaceId}/members/{uid}.role` が owner/editor のときのみ許可（非メンバーは
+  isError で「あなたはこのスペースのメンバーではありません」）。解決結果は 60 秒
+  キャッシュ。Bearer 無し/無効は **401 + `WWW-Authenticate: Bearer resource_metadata=...`**
+  を返し、claude.ai がここから OAuth フローを開始する。
+
+**検証（Functions + Firestore + Auth エミュレータ、疑似 claude.ai クライアント）**:
+31 項目すべて PASS。素の `/mcp/user` 401 + resource_metadata、protected-resource →
+authorization-server ディスカバリ、DCR（不正 redirect_uri 拒否含む）、authorize の
+HTML、PKCE トークン交換、Bearer 付き initialize/tools/list/create→delete、拒否系
+（不正 code_verifier / code 再利用 → invalid_grant、不正 Bearer 401、非メンバーの
+write → isError、refresh ローテーション + 旧 refresh 再利用 → invalid_grant）、
+既存 `/mcp`・`/mcp/t/{token}` の回帰。

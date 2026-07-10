@@ -74,6 +74,42 @@ export async function verifyToken(db: Firestore, token: string): Promise<TokenIn
 }
 
 // ---------------------------------------------------------------------------
+// Space / membership resolution (used by the OAuth-protected /mcp/user
+// endpoint, whose write authorization is the logged-in user's membership)
+// ---------------------------------------------------------------------------
+
+/** spaceUids/{spaceUid} -> spaceId. Cached briefly (uid mapping never changes). */
+const SPACE_CACHE_TTL_MS = 60 * 1000
+const spaceIdCache = new Map<string, { spaceId: string | null; expiresAt: number }>()
+
+export async function resolveSpaceId(db: Firestore, spaceUid: string): Promise<string> {
+  const cached = spaceIdCache.get(spaceUid)
+  if (cached && Date.now() < cached.expiresAt) {
+    if (cached.spaceId) return cached.spaceId
+    throw new Error(`Space "${spaceUid}" not found`)
+  }
+  const doc = await db.collection('spaceUids').doc(spaceUid).get()
+  const spaceId = doc.exists ? doc.get('spaceId') : null
+  const value = typeof spaceId === 'string' && spaceId !== '' ? spaceId : null
+  spaceIdCache.set(spaceUid, { spaceId: value, expiresAt: Date.now() + SPACE_CACHE_TTL_MS })
+  if (!value) throw new Error(`Space "${spaceUid}" not found`)
+  return value
+}
+
+/** spaces/{spaceId}/members/{uid}.role, or '' if the user is not a member. Cached briefly. */
+const roleCache = new Map<string, { role: string; expiresAt: number }>()
+
+export async function getMemberRole(db: Firestore, spaceId: string, uid: string): Promise<string> {
+  const key = `${spaceId}:${uid}`
+  const cached = roleCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) return cached.role
+  const doc = await db.collection('spaces').doc(spaceId).collection('members').doc(uid).get()
+  const role = doc.exists ? String(doc.get('role') ?? '') : ''
+  roleCache.set(key, { role, expiresAt: Date.now() + SPACE_CACHE_TTL_MS })
+  return role
+}
+
+// ---------------------------------------------------------------------------
 // AdminContentStore
 // ---------------------------------------------------------------------------
 

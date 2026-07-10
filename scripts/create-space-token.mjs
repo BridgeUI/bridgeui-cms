@@ -119,7 +119,10 @@ async function main() {
     createdAt: new Date().toISOString()
   })
 
-  const prodUrl = `https://${FUNCTIONS_REGION}-${projectId}.cloudfunctions.net/mcp/t/${token}`
+  // Served under the Hosting domain (firebase.json rewrites /mcp/** -> the mcp
+  // function). This is the same path structure OAuth uses; space tokens are the
+  // headless/automation alternative that needs no login.
+  const prodUrl = `https://${projectId}.web.app/mcp/t/${token}`
   const emuUrl = `http://127.0.0.1:5001/${projectId}/${FUNCTIONS_REGION}/mcp/t/${token}`
 
   console.log(`

@@ -42,11 +42,13 @@ With gratitude to the Newt team for what they built.
   (authorization on writes only — no billed `get()` calls on the read hot path)
 - **"Settings & Integration" screen** in the admin: connection values,
   copy-paste SDK snippets, and REST endpoints for your frontend
-- **MCP server for AI agents**: an optional stdio
+- **MCP server for AI agents**: a stdio
   [MCP](https://modelcontextprotocol.io) server
-  ([`@bridgeuidev/cms-mcp`](packages/mcp/README.md)) lets Claude Code / Claude
-  Desktop read and write your content — writes are still gated by the
-  membership rules ([docs/mcp-server.md](docs/mcp-server.md))
+  ([`@bridgeuidev/cms-mcp`](packages/mcp/README.md)) for Claude Code / Claude
+  Desktop, plus a remote Cloud Functions endpoint you can add in **claude.ai** —
+  log in with your CMS account over OAuth and write with your own membership.
+  Writes are always gated by the membership rules
+  ([docs/mcp-server.md](docs/mcp-server.md))
 
 > **Note**: the admin UI is currently Japanese-only. i18n is on the roadmap
 > (see [docs/DESIGN.md](docs/DESIGN.md) §8 — the design document itself is

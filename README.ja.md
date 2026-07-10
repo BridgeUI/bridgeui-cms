@@ -37,10 +37,11 @@ Newt チームが築いたものへの感謝を込めて。
   セキュリティルールは membership ベース（書き込みのみ認可、読み取りホットパスに課金される
   `get()` を置かない設計）
 - **管理 UI に「設定・連携」画面**: 接続情報・コピー用 SDK スニペット・REST エンドポイントを表示
-- **AI エージェント向け MCP サーバー**: 任意の stdio
+- **AI エージェント向け MCP サーバー**: Claude Code / Claude Desktop 向けの stdio
   [MCP](https://modelcontextprotocol.io) サーバー
-  （[`@bridgeuidev/cms-mcp`](packages/mcp/README.md)）で Claude Code / Claude
-  Desktop がコンテンツを読み書きできます（write は membership ルールで保護。
+  （[`@bridgeuidev/cms-mcp`](packages/mcp/README.md)）に加え、**claude.ai** に登録
+  できるリモート Cloud Functions エンドポイントも同梱 — CMS アカウントで OAuth
+  ログインし、本人の membership で書き込めます（write は membership ルールで保護。
   [docs/mcp-server.ja.md](docs/mcp-server.ja.md)）
 
 ## 構成

@@ -9,8 +9,8 @@
   手元で起動します。ソースと詳細な API リファレンスは
   [`packages/mcp`](../packages/mcp/README.md)。
 - **リモート（Streamable HTTP）**: Cloud Functions のエンドポイント（`functions/`）。
-  **claude.ai のカスタムコネクタ**として登録できます — 後述の
-  [リモート MCP](#リモート-mcpclaudeai-カスタムコネクタ) を参照。
+  **claude.ai** に登録できます — CMS アカウントで OAuth ログイン、または自動化用の
+  スペーストークン。後述の [リモート MCP](#リモート-mcpclaudeai) を参照。
 
 ## できること
 
@@ -134,63 +134,94 @@ claude mcp add bridgeui-cms \
 - コンテンツ検証はクライアント側（admin と同じ）です。セキュリティ境界は
   `firestore.rules` です。
 
-## リモート MCP（claude.ai カスタムコネクタ）
+## リモート MCP（claude.ai）
 
 claude.ai はローカルの stdio プロセスを起動できないため、Cloud Functions v2 の
 **リモート MCP エンドポイント**も同梱しています（`functions/`、関数名 `mcp`、
 リージョン `asia-northeast1`、Streamable HTTP・ステートレス）。ツールは
-stdio 版と同じです。
+stdio 版と同じです。OAuth のディスカバリ文書をドメイン直下に置くため、
+Firebase **Hosting** ドメイン配下で配信します（`firebase.json` が
+`/mcp/**`・`/oauth/**`・`/.well-known/oauth-*` を `mcp` 関数へ rewrite）。
 
 Firebase プロジェクトへのデプロイ（Blaze プランが必要）:
 
 ```bash
-firebase deploy --only functions,firestore
+firebase deploy --only functions,firestore,hosting
+# ログイン画面が使う（公開値の）Firebase Web API キーを設定:
+firebase functions:secrets:set CMS_WEB_API_KEY   # または env var（後述）
 ```
 
-（`firestore` を含めるのは、エンドポイントが `apiKeys.tokenHash` の
-collection-group インデックスと本リポジトリの更新済み rules を必要とするためです）
+（`firestore` は `apiKeys.tokenHash` の collection-group インデックスと更新済み
+rules のため、`hosting` は rewrite の公開のために含めます）
 
 ### エンドポイント
 
 | URL | アクセス | ツール |
 | --- | -------- | ------ |
-| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp` | 公開（read はもともと公開） | `list_models` / `get_contents` / `get_content` — 各ツールが `spaceUid` / `appUid` 引数を取る（マルチテナント） |
-| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>` | スペーストークン | read に加えて `create_content` / `update_content` / `delete_content`。書き込み範囲はトークンのスペースに限定。各ツールは `appUid` 引数を取る |
+| `https://<project-id>.web.app/mcp/user` | **OAuth ログイン（推奨）** — CMS アカウントでログイン | read に加えて `create_content` / `update_content` / `delete_content`。書き込みは**あなた自身**の membership で認可。各ツールは `spaceUid` / `appUid` 引数 |
+| `https://<project-id>.web.app/mcp` | 公開（read はもともと公開） | `list_models` / `get_contents` / `get_content` — 各ツールが `spaceUid` / `appUid` 引数（マルチテナント） |
+| `https://<project-id>.web.app/mcp/t/<token>` | スペーストークン（ヘッドレス/自動化） | read に加えて write。範囲はトークンのスペースに限定。各ツールは `appUid` 引数 |
 
-### スペーストークン
+### 推奨: OAuth でログイン（`/mcp/user`）
 
-write 用のスペース単位 API トークンは、sha256 ハッシュのみを
-`spaces/{spaceId}/apiKeys/{keyId}` に保存します（クライアントからは読み書き
-不可 — `firestore.rules` で全 deny。照合は Functions ランタイム（Admin SDK）
-だけが行います）。発行:
+`/mcp/user` は **MCP 仕様の OAuth 2.1** 認可フロー（PKCE・動的クライアント登録・
+RFC 9728 / RFC 8414 ディスカバリ）を実装しています。URL を 1 つ貼り付けて
+CMS アカウントでログインするだけで、コピー・漏えいするトークンはありません。
+
+1. claude.ai → **Settings → Connectors → Add custom connector**
+2. `https://<project-id>.web.app/mcp/user` を貼り付けて **Connect** をクリック。
+3. ログイン画面が開くので、**Google** または **メール/パスワード**（admin と同じ
+   CMS アカウント）でサインインし、アクセスを承認します。
+4. 書き込みは**リクエストごと**に `members/{uid}` のロールで認可されます: あなたが
+   **owner/editor** のスペースには書き込め、read はどこでも可能（read は公開）。
+   スペースごとのトークン管理は不要です。
+
+仕組み: claude.ai は `/mcp/user` の `401` + `WWW-Authenticate` から OAuth サーバーを
+発見し、自身を登録し、`/oauth/authorize` でログインさせ、得た認可コードを
+`/oauth/token` で短命のアクセストークン（1 時間）+ ローテーションするリフレッシュ
+トークン（90 日）と交換します。保存されるのはトークンの sha256 **ハッシュのみ**
+（`oauthTokens` / `oauthRefreshTokens`）。ログイン画面はサーバーへ Firebase の
+**ID トークン**を送り、Admin SDK が検証します — パスワードは Claude に渡りません。
+
+**デプロイ時の注意:** ログイン画面は Firebase SDK を動かすために Firebase Web の
+**API キー**（秘密ではない公開識別子）を必要とします。関数へ `CMS_WEB_API_KEY`
+（functions の env var / secret、または `functions/.env`）として渡してください。
+`authDomain` はプロジェクト ID から導出します。`CMS_DISPLAY_NAME` を設定すると
+ログイン画面の名称を変えられます。
+
+### 代替: スペーストークン（ヘッドレス / 自動化）
+
+非対話用途（CI・スクリプト・共有の自動化アカウント）向けに、スペース単位の
+API トークンもあります（ログイン不要ですが、トークンは URL に載ります）。sha256
+ハッシュのみを `spaces/{spaceId}/apiKeys/{keyId}` に保存します（クライアントからは
+読み書き不可 — `firestore.rules` で全 deny。照合は Functions ランタイム（Admin
+SDK）だけが行います）。発行:
 
 ```bash
 cd scripts
-node create-space-token.mjs --space-uid <your-space> --label "claude.ai"
+node create-space-token.mjs --space-uid <your-space> --label "automation"
 # 一覧 / 失効:
 node create-space-token.mjs --space-uid <your-space> --list
 node create-space-token.mjs --space-uid <your-space> --revoke <keyId>
 ```
 
-スクリプトは平文トークンとコネクタ URL を**一度だけ**表示します（保存されるのは
-ハッシュのみで復元不可）。URL は安全な場所に保管してください。
-
-### claude.ai への登録
-
-1. claude.ai → **Settings → Connectors → Add custom connector**
-2. URL を貼り付け:
-   - 読み取り専用: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp`
-   - 読み書き: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>`
-3. 追加の認証設定は不要です（トークンは URL に含まれます）。
+スクリプトは平文トークンとコネクタ URL
+（`https://<project-id>.web.app/mcp/t/<token>`）を**一度だけ**表示します（保存
+されるのはハッシュのみで復元不可）。URL は安全な場所に保管してください。claude.ai
+への登録は同じ手順です（トークンは URL に含まれるので追加の認証設定は不要）。
 
 ### リモート版のセキュリティ注意
 
-- **トークン URL はシークレットです。** claude.ai のカスタムコネクタはカスタム
-  ヘッダを送れないため、トークンは URL パスに載ります。URL を知っている人は
-  そのスペースに書き込めます。コネクタ設定以外に共有せず、漏えい時は
-  `--revoke` で失効させてください（約 60 秒以内に反映）。
-- トークンのスコープは**1 スペース**にコードで固定されます: Functions は
-  トークンからスペースを解決し、その外側のパスには一切触れません。
+- **OAuth を推奨。** `/mcp/user` なら URL に長命のシークレットは載らず、アクセスは
+  アカウントと membership に紐づき、トークンは短命 + ローテーションされます。
+- **スペーストークン URL はシークレットです。** claude.ai はカスタムヘッダを送れない
+  ため、トークンは URL パスに載ります。URL を知っている人はそのスペースに書き込め
+  ます。コネクタ設定以外に共有せず、漏えい時は `--revoke` で失効させてください
+  （約 60 秒以内に反映）。
+- OAuth・スペーストークンとも書き込みスコープはコードで固定されます（Admin SDK は
+  `firestore.rules` をバイパスするため）: ランタイムは対象スペースを解決し、その外の
+  パスには触れません。OAuth はさらに書き込みごとに `members/{uid}` のロールを確認
+  します。
 - write 前の検証は stdio 版・admin と同じ `validateContent` コアです。
 - 読み取り専用エンドポイントが公開する情報は、もともと Firestore REST で
   公開されているものだけです。
