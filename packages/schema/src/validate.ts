@@ -14,8 +14,8 @@ export type ValidationResult<T> =
 /** モデル uid / App uid / スペース uid の形式（人間可読・URL セーフ） */
 export const MODEL_UID_PATTERN = /^[a-z][a-z0-9-]*$/
 
-/** フィールド uid の形式（Newt 互換の camelCase を許容） */
-export const FIELD_UID_PATTERN = /^[a-z][a-zA-Z0-9-]*$/
+/** フィールド uid の形式（Newt 互換の camelCase・snake_case を許容） */
+export const FIELD_UID_PATTERN = /^[a-z][a-zA-Z0-9_-]*$/
 
 export const FIELD_TYPES: readonly FieldType[] = [
   'text',
