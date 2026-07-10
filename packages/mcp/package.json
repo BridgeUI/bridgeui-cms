@@ -23,6 +23,12 @@
   "bin": {
     "cms-mcp": "./dist/index.js"
   },
+  "exports": {
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
+    }
+  },
   "files": [
     "dist"
   ],

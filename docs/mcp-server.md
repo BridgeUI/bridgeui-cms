@@ -2,10 +2,15 @@
 
 [日本語版 / Japanese](mcp-server.ja.md)
 
-`@bridgeuidev/cms-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
-stdio server that lets AI agents — Claude Code, Claude Desktop, and any other
-MCP client — read and write your CMS content over MCP. Source and full API
-reference: [`packages/mcp`](../packages/mcp/README.md).
+The CMS speaks [Model Context Protocol](https://modelcontextprotocol.io) in
+two ways, sharing the same tools and validation core:
+
+- **Local (stdio)**: `@bridgeuidev/cms-mcp`, launched by Claude Code / Claude
+  Desktop on your machine. Source and full API reference:
+  [`packages/mcp`](../packages/mcp/README.md).
+- **Remote (Streamable HTTP)**: a Cloud Functions endpoint (`functions/`) you
+  can register as a **claude.ai custom connector** — see
+  [Remote MCP](#remote-mcp-claudeai-custom-connectors) below.
 
 ## What it can do
 
@@ -129,3 +134,65 @@ Restart the client after editing the config.
   as that account.
 - Content validation is client-side (as in the admin); `firestore.rules` is the
   security boundary.
+
+## Remote MCP (claude.ai custom connectors)
+
+claude.ai cannot launch a local stdio process, so the repo also ships a
+**remote MCP endpoint** as a Cloud Functions v2 function (`functions/`,
+function name `mcp`, region `asia-northeast1`, Streamable HTTP, stateless).
+It exposes the same tools as the stdio server.
+
+Deploy it to your Firebase project (requires the Blaze plan):
+
+```bash
+firebase deploy --only functions,firestore
+```
+
+(`firestore` is included because the endpoint needs the `apiKeys.tokenHash`
+collection-group index and the updated rules from this repo.)
+
+### Endpoints
+
+| URL | Access | Tools |
+| --- | ------ | ----- |
+| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp` | public (reads are public anyway) | `list_models` / `get_contents` / `get_content` — every tool takes `spaceUid` and `appUid` arguments (multi-tenant) |
+| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>` | space token | read **and** `create_content` / `update_content` / `delete_content`, scoped to the token's space; tools take an `appUid` argument |
+
+### Space tokens
+
+Write access uses per-space API tokens stored as sha256 hashes under
+`spaces/{spaceId}/apiKeys/{keyId}` (clients can never read or write them —
+`firestore.rules` denies all access; only the Functions runtime, via the Admin
+SDK, verifies them). Issue one with:
+
+```bash
+cd scripts
+node create-space-token.mjs --space-uid <your-space> --label "claude.ai"
+# list / revoke:
+node create-space-token.mjs --space-uid <your-space> --list
+node create-space-token.mjs --space-uid <your-space> --revoke <keyId>
+```
+
+The script prints the plaintext token and the full connector URL **once**;
+only the hash is stored, so save the URL somewhere safe.
+
+### Register in claude.ai
+
+1. claude.ai → **Settings → Connectors → Add custom connector**
+2. Paste the URL:
+   - read-only: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp`
+   - read/write: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>`
+3. No further authentication is needed (the token, if any, is in the URL).
+
+### Remote security notes
+
+- **The token URL is a secret.** The token rides in the URL path (claude.ai
+  custom connectors cannot send custom headers), so anyone with the URL can
+  write to that space. Share it only with the connector configuration;
+  revoke with `--revoke` if it leaks (revocation takes effect within ~60s).
+- Tokens are scoped to **one space** in code: the Functions runtime resolves
+  the space from the token and never touches paths outside it.
+- Writes are validated with the same `validateContent` core as the stdio
+  server and the admin UI.
+- The read-only endpoint exposes nothing that isn't already publicly readable
+  through the Firestore REST API.

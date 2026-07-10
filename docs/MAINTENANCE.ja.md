@@ -25,6 +25,9 @@
   （`prepublishOnly` がビルドする。2FA の OTP が必要）
 - **管理 UI / rules**: リポジトリの main が最新安定。セルフホスト各位が
   任意のタイミングで `git pull` → `npm run build` → `firebase deploy`
+- **Cloud Functions（`functions/`、リモート MCP エンドポイント）**: npm 公開はしない。
+  セルフホスト各位が `firebase deploy --only functions,firestore` でデプロイ
+  （predeploy フックが workspace 依存をバンドルしてビルドする）
 - **`packages/schema`**: 内部パッケージ（client の dist に同梱）。単体公開しない
 
 ## ドキュメント言語

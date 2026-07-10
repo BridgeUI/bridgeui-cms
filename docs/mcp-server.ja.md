@@ -2,10 +2,15 @@
 
 [English](mcp-server.md)
 
-`@bridgeuidev/cms-mcp` は、AI エージェント（Claude Code / Claude Desktop や
-その他の MCP クライアント）が MCP 経由で CMS のコンテンツを読み書きするための
-[Model Context Protocol](https://modelcontextprotocol.io) stdio サーバーです。
-ソースと詳細な API リファレンスは [`packages/mcp`](../packages/mcp/README.md)。
+この CMS は [Model Context Protocol](https://modelcontextprotocol.io) を
+2 つの形で提供します（ツールとバリデーションのコアは共通）:
+
+- **ローカル（stdio）**: `@bridgeuidev/cms-mcp`。Claude Code / Claude Desktop が
+  手元で起動します。ソースと詳細な API リファレンスは
+  [`packages/mcp`](../packages/mcp/README.md)。
+- **リモート（Streamable HTTP）**: Cloud Functions のエンドポイント（`functions/`）。
+  **claude.ai のカスタムコネクタ**として登録できます — 後述の
+  [リモート MCP](#リモート-mcpclaudeai-カスタムコネクタ) を参照。
 
 ## できること
 
@@ -128,3 +133,64 @@ claude mcp add bridgeui-cms \
   書き込めます。
 - コンテンツ検証はクライアント側（admin と同じ）です。セキュリティ境界は
   `firestore.rules` です。
+
+## リモート MCP（claude.ai カスタムコネクタ）
+
+claude.ai はローカルの stdio プロセスを起動できないため、Cloud Functions v2 の
+**リモート MCP エンドポイント**も同梱しています（`functions/`、関数名 `mcp`、
+リージョン `asia-northeast1`、Streamable HTTP・ステートレス）。ツールは
+stdio 版と同じです。
+
+Firebase プロジェクトへのデプロイ（Blaze プランが必要）:
+
+```bash
+firebase deploy --only functions,firestore
+```
+
+（`firestore` を含めるのは、エンドポイントが `apiKeys.tokenHash` の
+collection-group インデックスと本リポジトリの更新済み rules を必要とするためです）
+
+### エンドポイント
+
+| URL | アクセス | ツール |
+| --- | -------- | ------ |
+| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp` | 公開（read はもともと公開） | `list_models` / `get_contents` / `get_content` — 各ツールが `spaceUid` / `appUid` 引数を取る（マルチテナント） |
+| `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>` | スペーストークン | read に加えて `create_content` / `update_content` / `delete_content`。書き込み範囲はトークンのスペースに限定。各ツールは `appUid` 引数を取る |
+
+### スペーストークン
+
+write 用のスペース単位 API トークンは、sha256 ハッシュのみを
+`spaces/{spaceId}/apiKeys/{keyId}` に保存します（クライアントからは読み書き
+不可 — `firestore.rules` で全 deny。照合は Functions ランタイム（Admin SDK）
+だけが行います）。発行:
+
+```bash
+cd scripts
+node create-space-token.mjs --space-uid <your-space> --label "claude.ai"
+# 一覧 / 失効:
+node create-space-token.mjs --space-uid <your-space> --list
+node create-space-token.mjs --space-uid <your-space> --revoke <keyId>
+```
+
+スクリプトは平文トークンとコネクタ URL を**一度だけ**表示します（保存されるのは
+ハッシュのみで復元不可）。URL は安全な場所に保管してください。
+
+### claude.ai への登録
+
+1. claude.ai → **Settings → Connectors → Add custom connector**
+2. URL を貼り付け:
+   - 読み取り専用: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp`
+   - 読み書き: `https://asia-northeast1-<project-id>.cloudfunctions.net/mcp/t/<token>`
+3. 追加の認証設定は不要です（トークンは URL に含まれます）。
+
+### リモート版のセキュリティ注意
+
+- **トークン URL はシークレットです。** claude.ai のカスタムコネクタはカスタム
+  ヘッダを送れないため、トークンは URL パスに載ります。URL を知っている人は
+  そのスペースに書き込めます。コネクタ設定以外に共有せず、漏えい時は
+  `--revoke` で失効させてください（約 60 秒以内に反映）。
+- トークンのスコープは**1 スペース**にコードで固定されます: Functions は
+  トークンからスペースを解決し、その外側のパスには一切触れません。
+- write 前の検証は stdio 版・admin と同じ `validateContent` コアです。
+- 読み取り専用エンドポイントが公開する情報は、もともと Firestore REST で
+  公開されているものだけです。

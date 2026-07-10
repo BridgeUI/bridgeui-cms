@@ -1,0 +1,201 @@
+/**
+ * Admin-SDK-backed ContentStore for the token (read/write) endpoint, plus
+ * space-token verification.
+ *
+ * The Admin SDK bypasses firestore.rules, so the write scope is enforced in
+ * code: an AdminContentStore is constructed only from a verified token, and
+ * every path it touches is rooted at that token's spaceId. Reads reuse
+ * @bridgeuidev/cms-client (public REST) for identical depth/order semantics.
+ */
+import { createClient, type Client } from '@bridgeuidev/cms-client'
+import type {
+  GetContentArgs,
+  GetContentsArgs,
+  WritableContentStore
+} from '@bridgeuidev/cms-mcp/core'
+import { validateModelDef, type ModelDef } from '@portfolio-cms/schema'
+import { createHash } from 'node:crypto'
+import type { Firestore } from 'firebase-admin/firestore'
+
+/** Firestore REST host/ssl for cms-client, honoring the emulator. */
+export function clientTransport(): { host?: string; ssl: boolean } {
+  const emulator = process.env.FIRESTORE_EMULATOR_HOST
+  return emulator ? { host: emulator, ssl: false } : { ssl: true }
+}
+
+// ---------------------------------------------------------------------------
+// Space tokens (spaces/{spaceId}/apiKeys/{keyId})
+// ---------------------------------------------------------------------------
+
+export interface TokenInfo {
+  keyId: string
+  spaceId: string
+  spaceUid: string
+  role: string
+}
+
+export function sha256Hex(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+/** Short-lived cache so warm instances don't re-query on every request, while revocation still takes effect quickly. */
+const TOKEN_CACHE_TTL_MS = 60 * 1000
+const tokenCache = new Map<string, { info: TokenInfo | null; expiresAt: number }>()
+
+/**
+ * Verifies a bearer token from the URL path against the sha256 hashes stored
+ * in spaces/{spaceId}/apiKeys. Returns the matched space scope, or null.
+ */
+export async function verifyToken(db: Firestore, token: string): Promise<TokenInfo | null> {
+  const hash = sha256Hex(token)
+  const cached = tokenCache.get(hash)
+  if (cached && Date.now() < cached.expiresAt) return cached.info
+
+  let info: TokenInfo | null = null
+  const snap = await db.collectionGroup('apiKeys').where('tokenHash', '==', hash).limit(1).get()
+  if (!snap.empty) {
+    const doc = snap.docs[0]
+    const spaceRef = doc.ref.parent.parent
+    if (spaceRef) {
+      const space = await spaceRef.get()
+      const spaceUid = space.get('uid')
+      if (typeof spaceUid === 'string' && spaceUid !== '') {
+        info = {
+          keyId: doc.id,
+          spaceId: spaceRef.id,
+          spaceUid,
+          role: String(doc.get('role') ?? '')
+        }
+      }
+    }
+  }
+  tokenCache.set(hash, { info, expiresAt: Date.now() + TOKEN_CACHE_TTL_MS })
+  return info
+}
+
+// ---------------------------------------------------------------------------
+// AdminContentStore
+// ---------------------------------------------------------------------------
+
+export class AdminContentStore implements WritableContentStore {
+  private readonly db: Firestore
+  private readonly spaceId: string
+  private readonly appUid: string
+  private readonly client: Client
+  private appIdPromise: Promise<string> | null = null
+  private modelsPromise: Promise<ModelDef[]> | null = null
+
+  constructor(options: {
+    db: Firestore
+    projectId: string
+    spaceId: string
+    spaceUid: string
+    appUid: string
+  }) {
+    this.db = options.db
+    this.spaceId = options.spaceId
+    this.appUid = options.appUid
+    const transport = clientTransport()
+    this.client = createClient({
+      projectId: options.projectId,
+      spaceUid: options.spaceUid,
+      appUid: options.appUid,
+      host: transport.host,
+      ssl: transport.ssl
+    })
+  }
+
+  /** apps/{appId} resolution stays inside the token's space — never crosses it. */
+  private getAppId(): Promise<string> {
+    if (!this.appIdPromise) {
+      this.appIdPromise = (async () => {
+        const snap = await this.db
+          .collection('spaces')
+          .doc(this.spaceId)
+          .collection('apps')
+          .where('uid', '==', this.appUid)
+          .limit(1)
+          .get()
+        if (snap.empty) {
+          throw new Error(`App "${this.appUid}" not found in this token's space`)
+        }
+        return snap.docs[0].id
+      })()
+      this.appIdPromise.catch(() => {
+        this.appIdPromise = null
+      })
+    }
+    return this.appIdPromise
+  }
+
+  private async itemsCollection(modelUid: string) {
+    const appId = await this.getAppId()
+    return this.db
+      .collection('spaces')
+      .doc(this.spaceId)
+      .collection('apps')
+      .doc(appId)
+      .collection('contents')
+      .doc(modelUid)
+      .collection('items')
+  }
+
+  listModels(): Promise<ModelDef[]> {
+    if (!this.modelsPromise) {
+      this.modelsPromise = (async () => {
+        const appId = await this.getAppId()
+        const snap = await this.db
+          .collection('spaces')
+          .doc(this.spaceId)
+          .collection('apps')
+          .doc(appId)
+          .collection('models')
+          .get()
+        const models: ModelDef[] = []
+        for (const doc of snap.docs) {
+          const result = validateModelDef(doc.data())
+          if (result.ok) models.push(result.value)
+          else console.error(`[mcp] skipping invalid model "${doc.id}": ${result.errors.join(' / ')}`)
+        }
+        return models
+      })()
+      this.modelsPromise.catch(() => {
+        this.modelsPromise = null
+      })
+    }
+    return this.modelsPromise
+  }
+
+  async getModel(modelUid: string): Promise<ModelDef | null> {
+    const models = await this.listModels()
+    return models.find((m) => m.uid === modelUid) ?? null
+  }
+
+  getContents({ modelUid, order, depth, limit, skip }: GetContentsArgs): Promise<unknown> {
+    return this.client.getContents({ modelUid, query: { order, depth, limit, skip } })
+  }
+
+  getContent({ modelUid, contentId, depth }: GetContentArgs): Promise<unknown> {
+    return this.client.getContent({ modelUid, contentId, query: { depth } })
+  }
+
+  async getRawItem(modelUid: string, contentId: string): Promise<Record<string, unknown> | null> {
+    const col = await this.itemsCollection(modelUid)
+    const doc = await col.doc(contentId).get()
+    return doc.exists ? (doc.data() as Record<string, unknown>) : null
+  }
+
+  async writeItem(
+    modelUid: string,
+    contentId: string,
+    fields: Record<string, unknown>
+  ): Promise<void> {
+    const col = await this.itemsCollection(modelUid)
+    await col.doc(contentId).set(fields)
+  }
+
+  async deleteItem(modelUid: string, contentId: string): Promise<void> {
+    const col = await this.itemsCollection(modelUid)
+    await col.doc(contentId).delete()
+  }
+}

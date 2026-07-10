@@ -224,6 +224,9 @@ functions/        → （Phase 3 で新設）配信API・トークン検証・�
 - **Phase 3: 配信の強化**
   - draft/published ワークフロー、公開SDKの published フィルタ
   - Cloud Functions 配信API + スペーストークン（非公開コンテンツ用）
+    — **MCP 用配信APIとして一部前倒し実装（2026-07-10）**: `functions/` の
+    リモート MCP エンドポイント + `spaces/{spaceId}/apiKeys` のスペーストークン
+    （本ドキュメント §12 の追記参照）。draft/published と汎用配信APIは未着手のまま
   - キャッシュ戦略（CDN/Hosting rewrite の検討）
 - **Phase 4: 品質向上（必要に応じて）**
   - リッチテキストエディタ（html フィールドの WYSIWYG 化）
@@ -314,3 +317,33 @@ storage.rules をロード）で攻撃ケースを検証したうえで確定し
 - members: read は本人 or owner。invites: read は owner or 本人（token.email）。
 - 旧 `contents/{model}/items` は read のみ残置（初期インスタンスのサイト移行完了まで）、write ルールは撤去。
   メール直書きの isAdmin は廃止。
+
+### リモート MCP 実装での決着（2026-07-10 追記）
+
+Phase 3「Cloud Functions 配信API + スペーストークン」を、claude.ai カスタム
+コネクタ向けのリモート MCP エンドポイント（`functions/`）として一部前倒しで
+実装した際の決定事項。
+
+**スペーストークンは `spaces/{spaceId}/apiKeys/{keyId}` に sha256 ハッシュのみ保存**
+
+- ドキュメント形状: `{ tokenHash: sha256hex, role: 'editor'|'owner', label, createdAt }`。
+  平文トークン（32 バイト乱数、base64url）は発行スクリプト
+  （`scripts/create-space-token.mjs`）が一度だけ表示し、どこにも保存しない。
+- rules は `apiKeys` を **read/write とも全 deny**（明示 match）。照合は
+  Cloud Functions（Admin SDK）だけが `collectionGroup('apiKeys')` の
+  `tokenHash` 等価クエリで行う（`firestore.indexes.json` に COLLECTION_GROUP
+  スコープの fieldOverride を追加）。
+- **Admin SDK は rules をバイパスするため、書き込みスコープはコードで強制**:
+  トークン照合で解決した `spaceId` を Store インスタンスに固定し、その配下の
+  パス以外には触れない。エミュレータで「別スペースのトークンによる write が
+  対象スペースに届かない（App 解決の時点で失敗し、どのスペースにも書かれない）」
+  ことを確認済み。
+- トークンは URL パスで受ける（`POST /mcp/t/{token}`）。claude.ai の
+  カスタムコネクタがカスタムヘッダを設定できないための制約で、トークン入り
+  URL はシークレット扱いとする（docs/mcp-server.md に明記）。
+- 読み取り専用エンドポイント（`POST /mcp`）は認証なし・`spaceUid`/`appUid` を
+  ツール引数で受けるマルチテナント構成。公開 read の範囲を一切広げない。
+- 検証（Functions エミュレータ + 本物の rules/indexes）: read-only の
+  list_models/get_contents、正トークンでの create/update/delete と
+  validateContent 拒否、誤トークン 401、失効（--revoke）後 401、
+  別スペーストークンの write 不達 — すべて確認済み。

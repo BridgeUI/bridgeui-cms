@@ -27,6 +27,9 @@ Last updated: 2026-07-10
   (`prepublishOnly` builds; requires a 2FA OTP)
 - **Admin UI / rules**: `main` is the latest stable. Self-hosters update at
   their own pace with `git pull` → `npm run build` → `firebase deploy`
+- **Cloud Functions (`functions/`, remote MCP endpoint)**: not published to
+  npm; self-hosters deploy with `firebase deploy --only functions,firestore`
+  (the predeploy hook builds and bundles the workspace dependencies)
 - **`packages/schema`**: internal (bundled into the client's dist). Not
   published separately
 

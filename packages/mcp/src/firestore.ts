@@ -89,16 +89,6 @@ function documentId(name: string): string {
   return segments[segments.length - 1] ?? ''
 }
 
-// Firestore-style 20-char auto id (same alphabet the Firebase client uses).
-const AUTO_ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-export function generateAutoId(): string {
-  let id = ''
-  for (let i = 0; i < 20; i++) {
-    id += AUTO_ID_ALPHABET[Math.floor(Math.random() * AUTO_ID_ALPHABET.length)]
-  }
-  return id
-}
-
 // ---------------------------------------------------------------------------
 // REST client
 // ---------------------------------------------------------------------------
