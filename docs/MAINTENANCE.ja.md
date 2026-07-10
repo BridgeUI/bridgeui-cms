@@ -85,5 +85,5 @@
 - [x] `scripts/export/`・`.env*`・デバッグログが untracked かつ git 履歴に存在しない
       （2026-07-10 に `git log --all` で確認済み — 履歴書き換え不要）
 - [ ] GitHub リポジトリを public に変更し、Private vulnerability reporting を有効化
-- [ ] リポジトリの Description / Topics（headless-cms, firebase, newt）を設定
+- [x] リポジトリの Description / Topics を設定（2026-07-10 に gh CLI で設定済み）
 - [ ] npm パッケージの `repository` URL が公開リポジトリと一致していることを確認

@@ -99,5 +99,5 @@ Last updated: 2026-07-10
       history rewrite needed)
 - [ ] Make the GitHub repository public and enable private vulnerability
       reporting
-- [ ] Set the repository description / topics (headless-cms, firebase, newt)
+- [x] Set the repository description / topics (done 2026-07-10 via gh CLI)
 - [ ] Confirm the npm package's `repository` URL matches the public repo
