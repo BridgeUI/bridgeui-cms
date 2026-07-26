@@ -10,6 +10,7 @@
 import { validateModelDef, type ModelDef } from '@portfolio-cms/schema'
 import type { AuthManager } from './auth'
 import type { Config } from './config'
+import { generateAutoId } from './core'
 
 // ---------------------------------------------------------------------------
 // Firestore REST "Value" JSON <-> plain JS
@@ -102,6 +103,19 @@ export class FirestoreRestError extends Error {
     this.status = status
     this.body = body
   }
+}
+
+/**
+ * Model writes are owner-only (firestore.rules `isOwner`). A permission-denied
+ * (403) is remapped to a clear message; other errors pass through unchanged.
+ */
+function asOwnerError(err: unknown): Error {
+  if (err instanceof FirestoreRestError && err.status === 403) {
+    return new Error(
+      'モデルの作成・更新・削除には owner 権限が必要です（権限が拒否されました）'
+    )
+  }
+  return err instanceof Error ? err : new Error(String(err))
 }
 
 const PAGE_SIZE = 300
@@ -240,6 +254,88 @@ export class CmsRest {
   async getModel(modelUid: string): Promise<ModelDef | null> {
     const models = await this.listModels()
     return models.find((m) => m.uid === modelUid) ?? null
+  }
+
+  /**
+   * Finds a model definition document by uid, returning its Firestore document
+   * id (models use auto-generated ids distinct from the uid). Reads the raw
+   * collection so the id is available. Unlike `listModels`, this does NOT
+   * validate the document against `validateModelDef` — update_model/delete_model
+   * must be able to reach a broken model doc (to repair or remove it), and
+   * create_model's uid-uniqueness check must see it too. The lenient result is
+   * cast to `ModelDef`; callers that need a trustworthy shape (update_model)
+   * re-validate via `validateModelDef`/`validateModelUpdate` before using it.
+   */
+  async findModelDoc(
+    modelUid: string
+  ): Promise<{ docId: string; model: ModelDef } | null> {
+    const ctx = await this.resolveContext()
+    const docs = await this.listCollection(ctx.modelsPath)
+    for (const doc of docs) {
+      const decoded = decodeFields(doc.fields ?? {})
+      if (decoded.uid !== modelUid) continue
+      return { docId: documentId(doc.name), model: decoded as unknown as ModelDef }
+    }
+    return null
+  }
+
+  /**
+   * Fully overwrites (or, when docId is null, creates with an auto id) a model
+   * definition document. Writes require owner rights (enforced by
+   * firestore.rules); a 403 is surfaced as a clear owner-permission message.
+   */
+  async writeModel(docId: string | null, model: ModelDef): Promise<void> {
+    const ctx = await this.resolveContext()
+    const id = docId ?? generateAutoId()
+    const name =
+      `projects/${this.config.projectId}/databases/(default)/documents/` +
+      `${ctx.modelsPath}/${encodeURIComponent(id)}`
+    try {
+      await this.commit([
+        { update: { name, fields: encodeFields(model as unknown as Record<string, unknown>) } }
+      ])
+    } catch (err) {
+      throw asOwnerError(err)
+    }
+    this.modelsCache = null // 定義が変わったのでキャッシュを破棄
+  }
+
+  async deleteModel(docId: string): Promise<void> {
+    const ctx = await this.resolveContext()
+    const name =
+      `projects/${this.config.projectId}/databases/(default)/documents/` +
+      `${ctx.modelsPath}/${encodeURIComponent(docId)}`
+    try {
+      await this.commit([{ delete: name }])
+    } catch (err) {
+      throw asOwnerError(err)
+    }
+    this.modelsCache = null
+  }
+
+  /** Counts a model's content items via the Firestore count aggregation. */
+  async countContents(modelUid: string): Promise<number> {
+    const ctx = await this.resolveContext()
+    // itemsPath = .../contents/{modelUid}/items ; the aggregation parent is the
+    // enclosing document (.../contents/{modelUid}).
+    const parentPath = ctx.itemsPath(modelUid).replace(/\/items$/, '')
+    const res = await fetch(`${this.baseUrl}/${parentPath}:runAggregationQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredAggregationQuery: {
+          structuredQuery: { from: [{ collectionId: 'items' }] },
+          aggregations: [{ alias: 'count', count: {} }]
+        }
+      })
+    })
+    if (!res.ok) throw new FirestoreRestError(res.status, await res.text().catch(() => ''))
+    const results = (await res.json()) as {
+      result?: { aggregateFields?: Record<string, FirestoreValue> }
+    }[]
+    const field = results.find((r) => r.result)?.result?.aggregateFields?.count
+    if (field && 'integerValue' in field) return Number(field.integerValue)
+    return 0
   }
 
   /** Reads a single content item as decoded JS (refList stays as ID arrays). Returns null if absent. */

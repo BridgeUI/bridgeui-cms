@@ -47,7 +47,9 @@ With gratitude to the Newt team for what they built.
   ([`@bridgeuidev/cms-mcp`](packages/mcp/README.md)) for Claude Code / Claude
   Desktop, plus a remote Cloud Functions endpoint you can add in **claude.ai** —
   log in with your CMS account over OAuth and write with your own membership.
-  Writes are always gated by the membership rules
+  Writes are always gated by the membership rules; content writes
+  (create/update/delete_content) need owner/editor, while model management
+  (create/update/delete_model) is **owner-only**
   ([docs/mcp-server.md](docs/mcp-server.md))
 
 > **Note**: the admin UI is currently Japanese-only. i18n is on the roadmap

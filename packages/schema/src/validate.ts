@@ -203,6 +203,61 @@ export function validateModelDef(input: unknown): ValidationResult<ModelDef> {
   return { ok: true, value: input as unknown as ModelDef }
 }
 
+/**
+ * モデル更新時の不変条件チェック。エラーメッセージ配列を返す（空 = OK）。
+ *
+ * 前提: next は `validateModelDef` を通過した正当な ModelDef。prev は
+ * ModelStore.findModel が寛容パースで返す既存ドキュメントで、壊れている
+ * （fields が配列でない等）可能性がある — その場合フィールド単位の不変
+ * チェックは単に「対応するフィールドなし」として扱い、例外を投げない
+ * （壊れたモデルも update_model で上書き修復できるようにするため）。
+ *
+ * 検証内容:
+ *  - モデル uid は変更不可
+ *  - prev / next の両方に存在するフィールド uid について type 変更不可
+ *  - objectList のサブフィールドも同様に、両方に存在する uid の type 変更不可
+ *
+ * フィールドの追加・削除、label / required / options 等の変更は許可する
+ * （削除されたフィールドの既存データは残置される。DESIGN.md §5）。
+ */
+export function validateModelUpdate(prev: ModelDef, next: ModelDef): string[] {
+  const errors: string[] = []
+
+  if (prev.uid !== next.uid) {
+    errors.push(`uid: モデル uid は変更できません（"${prev.uid}" → "${next.uid}"）`)
+  }
+
+  const prevFields: FieldDef[] = Array.isArray(prev.fields) ? prev.fields : []
+  const nextByUid = new Map(next.fields.map((f) => [f.uid, f]))
+  for (const prevField of prevFields) {
+    const nextField = nextByUid.get(prevField.uid)
+    if (!nextField) continue // フィールド削除は許可
+
+    if (prevField.type !== nextField.type) {
+      errors.push(
+        `fields.${prevField.uid}.type: フィールドの型は変更できません（"${prevField.type}" → "${nextField.type}"）`
+      )
+      continue
+    }
+
+    // objectList のサブフィールドも、両方に存在する uid の型を不変とする
+    if (prevField.type === 'objectList' && nextField.type === 'objectList') {
+      const nextSubByUid = new Map((nextField.fields ?? []).map((s) => [s.uid, s]))
+      for (const prevSub of prevField.fields ?? []) {
+        const nextSub = nextSubByUid.get(prevSub.uid)
+        if (!nextSub) continue // サブフィールド削除は許可
+        if (prevSub.type !== nextSub.type) {
+          errors.push(
+            `fields.${prevField.uid}.fields.${prevSub.uid}.type: サブフィールドの型は変更できません（"${prevSub.type}" → "${nextSub.type}"）`
+          )
+        }
+      }
+    }
+  }
+
+  return errors
+}
+
 const isEmptyValue = (v: unknown): boolean =>
   v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)
 

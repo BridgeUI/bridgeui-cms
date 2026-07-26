@@ -42,6 +42,8 @@ Newt チームが築いたものへの感謝を込めて。
   （[`@bridgeuidev/cms-mcp`](packages/mcp/README.md)）に加え、**claude.ai** に登録
   できるリモート Cloud Functions エンドポイントも同梱 — CMS アカウントで OAuth
   ログインし、本人の membership で書き込めます（write は membership ルールで保護。
+  コンテンツの書き込み（create/update/delete_content）は owner/editor、
+  モデル管理（create/update/delete_model）は **owner 専用**。
   [docs/mcp-server.ja.md](docs/mcp-server.ja.md)）
 
 ## 構成

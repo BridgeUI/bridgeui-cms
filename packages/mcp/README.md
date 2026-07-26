@@ -70,6 +70,16 @@ present. Validation follows the CMS content contract (required fields, types,
 ImageAsset object, etc.). On validation failure the tool returns an error
 result listing the problems instead of writing.
 
+Model tools (registered together with the write tools, but writes only
+succeed when the configured account has the **owner** role — `firestore.rules`
+rejects editor/other roles):
+
+| Tool            | Input                | Behaviour                                                                    |
+| --------------- | --------------------- | ----------------------------------------------------------------------------- |
+| `create_model`  | `model`               | Create a new content model. `model` is the full definition (`uid`, `label`, `titleField`, `fields`, `defaultOrder?`, `schemaVersion?`); the uid must not already exist. |
+| `update_model`  | `modelUid`, `model`   | Replace the model definition in full. The model uid and the type of any existing field cannot change (server-side validated); fields can be added or removed — removed fields' existing content data stays but is no longer shown. |
+| `delete_model`  | `modelUid`            | Delete the model. Refused while any content items remain — delete them first with `delete_content`. |
+
 ## Register with an MCP client
 
 ### Claude Desktop (`claude_desktop_config.json`)

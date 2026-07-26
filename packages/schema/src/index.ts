@@ -28,6 +28,7 @@ export {
   OBJECT_LIST_SUBFIELD_TYPES,
   validateContent,
   validateModelDef,
+  validateModelUpdate,
   type ValidationResult
 } from './validate.js'
 

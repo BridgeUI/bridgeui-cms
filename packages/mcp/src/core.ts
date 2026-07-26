@@ -16,7 +16,13 @@
  * (the space is fixed by the token).
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { validateContent, type FieldDef, type ModelDef } from '@portfolio-cms/schema'
+import {
+  validateContent,
+  validateModelDef,
+  validateModelUpdate,
+  type FieldDef,
+  type ModelDef
+} from '@portfolio-cms/schema'
 import { z, type ZodRawShape } from 'zod'
 
 // ---------------------------------------------------------------------------
@@ -52,6 +58,34 @@ export interface WritableContentStore extends ContentStore {
   /** Full overwrite (or create) with plain-JS `fields`. */
   writeItem(modelUid: string, contentId: string, fields: Record<string, unknown>): Promise<void>
   deleteItem(modelUid: string, contentId: string): Promise<void>
+}
+
+/**
+ * Read/write access to the model definitions of one space/app. Writes are
+ * owner-only; the scoping/authorization is enforced by the implementation
+ * (stdio: firestore.rules; remote: explicit owner check in code).
+ *
+ * spaceUid/appUid are passed on every call so the remote (multi-tenant) store
+ * can resolve the target; the stdio store is fixed by env config and ignores
+ * them.
+ */
+export interface ModelStore {
+  /** uid でモデルを検索。見つからなければ null。docId は Firestore ドキュメントID */
+  findModel(
+    spaceUid: string,
+    appUid: string,
+    modelUid: string
+  ): Promise<{ docId: string; model: ModelDef } | null>
+  /** docId=null なら自動採番で新規作成、指定ありなら全上書き更新（setDoc 相当） */
+  writeModel(
+    spaceUid: string,
+    appUid: string,
+    docId: string | null,
+    model: ModelDef
+  ): Promise<void>
+  deleteModel(spaceUid: string, appUid: string, docId: string): Promise<void>
+  /** モデル uid に紐づくコンテンツ件数（削除ガード用） */
+  countContents(spaceUid: string, appUid: string, modelUid: string): Promise<number>
 }
 
 // ---------------------------------------------------------------------------
@@ -121,6 +155,11 @@ export interface ReadToolOptions {
 export interface WriteToolOptions {
   extraSchema?: ZodRawShape
   getStore: (args: Record<string, unknown>) => Promise<WritableContentStore>
+}
+
+export interface ModelToolsOptions {
+  extraSchema?: ZodRawShape
+  getStore: (args: Record<string, unknown>) => Promise<ModelStore>
 }
 
 export function registerReadTools(server: McpServer, options: ReadToolOptions): void {
@@ -341,6 +380,196 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
         const contentId = args.contentId as string
         await store.deleteItem(modelUid, contentId)
         return jsonResult({ ok: true, modelUid, contentId, deleted: true })
+      } catch (err) {
+        return errorResult((err as Error).message)
+      }
+    }
+  )
+}
+
+// A field-type reference embedded in the model tool descriptions so an agent
+// can build a correct ModelDef without a separate round-trip.
+const FIELD_TYPE_GUIDE =
+  'Field types: text (single line), textarea (multi-line plain), html, number, ' +
+  'boolean, date (ISO 8601 string), select (needs string[] `options`), image, ' +
+  'imageList, objectList (embedded object array; needs `fields` subfields — ' +
+  'only text/textarea/number/boolean, nested one level), refList (needs `model` ' +
+  '= target model uid; value is a string[] of content ids).'
+
+const MODEL_SHAPE_GUIDE =
+  'A ModelDef is { uid, label, titleField, defaultOrder, fields[], schemaVersion? }. ' +
+  'uid must match ^[a-z][a-z0-9-]*$ and be unique in the app. Each field is ' +
+  '{ uid, label, type, required?, options?, fields?, model? } (field uid matches ' +
+  '^[a-z][a-zA-Z0-9_-]*$). `titleField` is the field uid shown as the row title; ' +
+  'it must exist in `fields`. `defaultOrder` is a list of sort keys (a "-" prefix ' +
+  'means descending), each referencing an existing field uid. ' +
+  FIELD_TYPE_GUIDE
+
+export function registerModelTools(server: McpServer, options: ModelToolsOptions): void {
+  const extra = options.extraSchema ?? {}
+  // spaceUid/appUid are only present when the entry point adds them via
+  // extraSchema (the remote server); the stdio store ignores these.
+  const scope = (args: Record<string, unknown>) => ({
+    spaceUid: (args.spaceUid as string) ?? '',
+    appUid: (args.appUid as string) ?? ''
+  })
+
+  server.registerTool(
+    'create_model',
+    {
+      title: 'Create a content model',
+      description:
+        'Create a new content model (owner only). `model` is the full model ' +
+        'definition, validated before writing; the uid must not already exist. ' +
+        '`schemaVersion` defaults to 1 if omitted. ' +
+        MODEL_SHAPE_GUIDE,
+      inputSchema: {
+        ...extra,
+        model: z
+          .record(z.string(), z.unknown())
+          .describe('Full model definition (uid, label, titleField, defaultOrder, fields, schemaVersion?)')
+      }
+    },
+    async (args: Record<string, unknown>) => {
+      try {
+        const store = await options.getStore(args)
+        const { spaceUid, appUid } = scope(args)
+        const model = { ...(args.model as Record<string, unknown>) }
+
+        const validation = validateModelDef(model)
+        if (!validation.ok) {
+          return errorResult('Model validation failed', { validationErrors: validation.errors })
+        }
+        const def = validation.value
+
+        const existing = await store.findModel(spaceUid, appUid, def.uid)
+        if (existing) {
+          return errorResult(
+            `Model "${def.uid}" already exists. Use update_model to modify it.`
+          )
+        }
+
+        if (def.schemaVersion === undefined) def.schemaVersion = 1
+
+        await store.writeModel(spaceUid, appUid, null, def)
+        return jsonResult({ ok: true, modelUid: def.uid, model: summarizeModel(def) })
+      } catch (err) {
+        return errorResult((err as Error).message)
+      }
+    }
+  )
+
+  server.registerTool(
+    'update_model',
+    {
+      title: 'Update a content model',
+      description:
+        'Replace an existing model definition in full (owner only). `model` is ' +
+        'the complete new definition (not a patch). Immutable rules: the model ' +
+        'uid cannot change, and a field uid that exists in both the old and new ' +
+        'definition cannot change its type (same for objectList subfields). ' +
+        'Adding/removing fields and changing label/required/options is allowed; ' +
+        'data of removed fields stays in existing contents but is no longer shown. ' +
+        'If `model.uid` is omitted it is filled from `modelUid`; if ' +
+        '`schemaVersion` is omitted the previous value is kept. ' +
+        MODEL_SHAPE_GUIDE,
+      inputSchema: {
+        ...extra,
+        modelUid: z.string().describe('Model uid to update (see list_models)'),
+        model: z
+          .record(z.string(), z.unknown())
+          .describe('Full replacement model definition (not a partial patch)')
+      }
+    },
+    async (args: Record<string, unknown>) => {
+      try {
+        const store = await options.getStore(args)
+        const { spaceUid, appUid } = scope(args)
+        const modelUid = args.modelUid as string
+        const model = { ...(args.model as Record<string, unknown>) }
+
+        const found = await store.findModel(spaceUid, appUid, modelUid)
+        if (!found) return errorResult(`Unknown model "${modelUid}"`)
+
+        if (model.uid === undefined) model.uid = modelUid
+        if (model.schemaVersion === undefined) {
+          model.schemaVersion = found.model.schemaVersion ?? 1
+        }
+
+        const validation = validateModelDef(model)
+        if (!validation.ok) {
+          return errorResult('Model validation failed', { validationErrors: validation.errors })
+        }
+        const next = validation.value
+
+        const updateErrors = validateModelUpdate(found.model, next)
+        if (updateErrors.length > 0) {
+          return errorResult('Model update violates immutable constraints', {
+            validationErrors: updateErrors
+          })
+        }
+
+        // found.model comes from findModel's lenient parse (may be a broken
+        // doc being repaired here), so `fields` is not guaranteed to be an
+        // array — guard before deriving the removed-field list.
+        const prevFields = Array.isArray(found.model.fields) ? found.model.fields : []
+        const removedFields = prevFields
+          .filter((f) => !next.fields.some((n) => n.uid === f.uid))
+          .map((f) => f.uid)
+
+        await store.writeModel(spaceUid, appUid, found.docId, next)
+
+        const result: Record<string, unknown> = {
+          ok: true,
+          modelUid: next.uid,
+          model: summarizeModel(next)
+        }
+        if (removedFields.length > 0) {
+          result.removedFields = removedFields
+          result.note =
+            `削除されたフィールド (${removedFields.join(', ')}) の既存コンテンツのデータは ` +
+            '残置されますが、今後は表示・検証されません。'
+        }
+        return jsonResult(result)
+      } catch (err) {
+        return errorResult((err as Error).message)
+      }
+    }
+  )
+
+  server.registerTool(
+    'delete_model',
+    {
+      title: 'Delete a content model',
+      description:
+        'Delete a model definition (owner only). Refused while the model still ' +
+        'has content items — delete them first with delete_content, then retry. ' +
+        'This is irreversible.',
+      inputSchema: {
+        ...extra,
+        modelUid: z.string().describe('Model uid to delete (see list_models)')
+      }
+    },
+    async (args: Record<string, unknown>) => {
+      try {
+        const store = await options.getStore(args)
+        const { spaceUid, appUid } = scope(args)
+        const modelUid = args.modelUid as string
+
+        const found = await store.findModel(spaceUid, appUid, modelUid)
+        if (!found) return errorResult(`Unknown model "${modelUid}"`)
+
+        const count = await store.countContents(spaceUid, appUid, modelUid)
+        if (count > 0) {
+          return errorResult(
+            `Model "${modelUid}" still has ${count} content item(s). ` +
+              'Delete them first with delete_content, then retry.',
+            { contentCount: count }
+          )
+        }
+
+        await store.deleteModel(spaceUid, appUid, found.docId)
+        return jsonResult({ ok: true, modelUid, deleted: true })
       } catch (err) {
         return errorResult((err as Error).message)
       }

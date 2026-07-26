@@ -24,6 +24,16 @@ two ways, sharing the same tools and validation core:
   - `create_content` — create an item (validated against the model)
   - `update_content` — partial update (merge → validate → write back)
   - `delete_content` — delete an item
+- **Model management** (registered together with the write tools, but only
+  usable by **owner** accounts — `firestore.rules` rejects editor/other
+  roles):
+  - `create_model` — create a content model from a full `ModelDef` (uid must
+    not already exist)
+  - `update_model` — replace a model definition in full; the model uid and any
+    existing field's type cannot change, but fields can be added/removed
+    (removed fields' content data stays but is no longer shown)
+  - `delete_model` — delete a model; refused while it still has content items
+    (delete them first with `delete_content`)
 
 Reads use [`@bridgeuidev/cms-client`](../packages/client/README.md); writes use
 the same schema validators as the admin UI and go through the public Firestore
@@ -160,9 +170,9 @@ collection-group index and the updated rules; `hosting` publishes the rewrites.)
 
 | URL | Access | Tools |
 | --- | ------ | ----- |
-| `https://<project-id>.web.app/mcp/user` | **OAuth login (recommended)** — log in with your CMS account | read **and** `create_content` / `update_content` / `delete_content`; writes use **your own** membership. Tools take `spaceUid` + `appUid` |
+| `https://<project-id>.web.app/mcp/user` | **OAuth login (recommended)** — log in with your CMS account | read **and** `create_content` / `update_content` / `delete_content`; writes use **your own** membership. `create_model` / `update_model` / `delete_model` are additionally registered when your membership role is **owner**. Tools take `spaceUid` + `appUid` |
 | `https://<project-id>.web.app/mcp` | public (reads are public anyway) | `list_models` / `get_contents` / `get_content` — every tool takes `spaceUid` + `appUid` (multi-tenant) |
-| `https://<project-id>.web.app/mcp/t/<token>` | space token (headless/automation) | read **and** write, scoped to the token's space; tools take `appUid` |
+| `https://<project-id>.web.app/mcp/t/<token>` | space token (headless/automation) | read **and** write, scoped to the token's space; `create_model` / `update_model` / `delete_model` are additionally registered for **owner**-role tokens. Tools take `appUid` |
 
 ### Recommended: log in with OAuth (`/mcp/user`)
 

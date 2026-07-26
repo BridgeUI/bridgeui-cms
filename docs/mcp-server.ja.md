@@ -24,6 +24,14 @@
   - `create_content` — アイテム作成（モデル定義で検証）
   - `update_content` — 部分更新（マージ → 検証 → 全体を書き戻し）
   - `delete_content` — アイテム削除
+- **モデル管理**（write ツールと合わせて登録されますが、実際に使えるのは
+  **owner** アカウントのみ — `firestore.rules` が editor 以下のロールを拒否します）:
+  - `create_model` — `ModelDef` 一式からモデルを新規作成（uid の重複は拒否）
+  - `update_model` — モデル定義を全体置換。モデル uid と既存フィールドの type は
+    変更不可。フィールドの追加・削除は可能（削除したフィールドの既存コンテンツの
+    データは残置されるが表示されなくなる）
+  - `delete_model` — モデルを削除。コンテンツが1件でも残っていると拒否
+    （先に `delete_content` で削除する必要あり）
 
 読み取りは [`@bridgeuidev/cms-client`](../packages/client/README.md) を利用し、
 書き込みは admin と同じスキーマバリデータで検証したうえで、Firebase の ID トークンを
@@ -158,9 +166,9 @@ rules のため、`hosting` は rewrite の公開のために含めます）
 
 | URL | アクセス | ツール |
 | --- | -------- | ------ |
-| `https://<project-id>.web.app/mcp/user` | **OAuth ログイン（推奨）** — CMS アカウントでログイン | read に加えて `create_content` / `update_content` / `delete_content`。書き込みは**あなた自身**の membership で認可。各ツールは `spaceUid` / `appUid` 引数 |
+| `https://<project-id>.web.app/mcp/user` | **OAuth ログイン（推奨）** — CMS アカウントでログイン | read に加えて `create_content` / `update_content` / `delete_content`。書き込みは**あなた自身**の membership で認可。あなたの membership ロールが **owner** の場合は `create_model` / `update_model` / `delete_model` も追加で登録されます。各ツールは `spaceUid` / `appUid` 引数 |
 | `https://<project-id>.web.app/mcp` | 公開（read はもともと公開） | `list_models` / `get_contents` / `get_content` — 各ツールが `spaceUid` / `appUid` 引数（マルチテナント） |
-| `https://<project-id>.web.app/mcp/t/<token>` | スペーストークン（ヘッドレス/自動化） | read に加えて write。範囲はトークンのスペースに限定。各ツールは `appUid` 引数 |
+| `https://<project-id>.web.app/mcp/t/<token>` | スペーストークン（ヘッドレス/自動化） | read に加えて write。範囲はトークンのスペースに限定。**owner** ロールのトークンの場合は `create_model` / `update_model` / `delete_model` も追加で登録されます。各ツールは `appUid` 引数 |
 
 ### 推奨: OAuth でログイン（`/mcp/user`）
 

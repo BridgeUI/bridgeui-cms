@@ -11,6 +11,7 @@ import { createClient, type Client } from '@bridgeuidev/cms-client'
 import type {
   GetContentArgs,
   GetContentsArgs,
+  ModelStore,
   WritableContentStore
 } from '@bridgeuidev/cms-mcp/core'
 import { validateModelDef, type ModelDef } from '@portfolio-cms/schema'
@@ -113,7 +114,7 @@ export async function getMemberRole(db: Firestore, spaceId: string, uid: string)
 // AdminContentStore
 // ---------------------------------------------------------------------------
 
-export class AdminContentStore implements WritableContentStore {
+export class AdminContentStore implements WritableContentStore, ModelStore {
   private readonly db: Firestore
   private readonly spaceId: string
   private readonly appUid: string
@@ -233,5 +234,64 @@ export class AdminContentStore implements WritableContentStore {
   async deleteItem(modelUid: string, contentId: string): Promise<void> {
     const col = await this.itemsCollection(modelUid)
     await col.doc(contentId).delete()
+  }
+
+  // -------------------------------------------------------------------------
+  // ModelStore (owner-only model management; see functions/src/index.ts
+  // MODEL_WRITE_ROLES). The ModelStore contract takes spaceUid/appUid as
+  // explicit method arguments, but this instance is already fixed to one
+  // space/app via the constructor (same as every method above) — a fresh
+  // AdminContentStore is constructed per tool call from those exact values,
+  // so the instance's own this.spaceId/this.appUid are used instead of
+  // re-resolving from the passed-in uids. This also sidesteps the token
+  // endpoint (buildTokenServer), whose extraSchema has no `spaceUid` tool
+  // argument since the space is already fixed by the token.
+  // -------------------------------------------------------------------------
+
+  private async modelsCollection() {
+    const appId = await this.getAppId()
+    return this.db.collection('spaces').doc(this.spaceId).collection('apps').doc(appId).collection('models')
+  }
+
+  /**
+   * Finds a model doc by uid. Unlike `listModels`, this does NOT validate the
+   * document against `validateModelDef` — update_model/delete_model must be
+   * able to reach a broken model doc (to repair or remove it), and
+   * create_model's uid-uniqueness check must see it too. The lenient result is
+   * cast to `ModelDef`; callers that need a trustworthy shape (update_model)
+   * re-validate via `validateModelDef`/`validateModelUpdate` before using it.
+   */
+  async findModel(
+    _spaceUid: string,
+    _appUid: string,
+    modelUid: string
+  ): Promise<{ docId: string; model: ModelDef } | null> {
+    const col = await this.modelsCollection()
+    const snap = await col.where('uid', '==', modelUid).limit(1).get()
+    if (snap.empty) return null
+    const doc = snap.docs[0]
+    return { docId: doc.id, model: doc.data() as unknown as ModelDef }
+  }
+
+  async writeModel(
+    _spaceUid: string,
+    _appUid: string,
+    docId: string | null,
+    model: ModelDef
+  ): Promise<void> {
+    const col = await this.modelsCollection()
+    const ref = docId ? col.doc(docId) : col.doc()
+    await ref.set(model as unknown as Record<string, unknown>)
+  }
+
+  async deleteModel(_spaceUid: string, _appUid: string, docId: string): Promise<void> {
+    const col = await this.modelsCollection()
+    await col.doc(docId).delete()
+  }
+
+  async countContents(_spaceUid: string, _appUid: string, modelUid: string): Promise<number> {
+    const col = await this.itemsCollection(modelUid)
+    const snap = await col.count().get()
+    return snap.data().count
   }
 }

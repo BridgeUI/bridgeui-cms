@@ -401,3 +401,29 @@ HTML、PKCE トークン交換、Bearer 付き initialize/tools/list/create→de
 （不正 code_verifier / code 再利用 → invalid_grant、不正 Bearer 401、非メンバーの
 write → isError、refresh ローテーション + 旧 refresh 再利用 → invalid_grant）、
 既存 `/mcp`・`/mcp/t/{token}` の回帰。
+
+### MCP モデル管理ツールでの決着（2026-07-26 追記）
+
+`create_model` / `update_model` / `delete_model` を `packages/mcp/src/core.ts` の
+`registerModelTools()` に追加し、stdio サーバーとリモート MCP（`functions/`）で共有した。
+
+- **権限はコンテンツ書き込み（owner/editor）と異なり owner 専用**:
+  - stdio 経路: firestore.rules（モデルの write は `isOwner` のみ許可済み）に委ねる。
+  - リモート経路（Admin SDK、rules バイパス）: `functions/src/index.ts` に
+    `MODEL_WRITE_ROLES = ['owner']` を追加し、コードで明示チェックする。
+    - `POST /mcp`（未認証・読み取り専用）: モデルツールは登録しない。
+    - `POST /mcp/t/{token}`: `token.role` が `owner` のときだけ `registerModelTools`
+      を追加登録（`editor` トークンにはツール自体を見せない）。
+    - `POST /mcp/user`（OAuth）: 常にツールを登録し、呼び出しごとに
+      `spaceUid` → `spaceId` → `members/{uid}.role` を解決して `owner` 以外は
+      isError（「モデル操作には owner 権限が必要です」）。既存の write 用
+      `getStore` と同じ構造で、閾値だけ owner にしている。
+- 業務ルール（モデル uid・フィールド type の不変性、コンテンツが残っているモデルの削除禁止）は
+  `packages/schema`（`validateModelUpdate`）と `registerModelTools` 側の
+  `countContents` ガードで共通実装し、MCP 経路すべてでサーバー側強制される。
+- `functions/src/store.ts` の `AdminContentStore` は `ModelStore`
+  （`findModel` / `writeModel` / `deleteModel` / `countContents`）も実装する。
+  インターフェースは `spaceUid`/`appUid` を毎回引数に取るが、`AdminContentStore`
+  自体はコンストラクタで既に単一の space/app に固定されている（呼び出しごとに
+  `getStore(args)` が作り直す）ため、実装は渡された uid を使わず既存の
+  `this.spaceId` / `getAppId()`（コンテンツ側と同じキャッシュ付き解決）を再利用している。

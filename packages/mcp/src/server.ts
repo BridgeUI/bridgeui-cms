@@ -8,7 +8,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { AuthManager } from './auth'
 import type { Config } from './config'
-import { registerReadTools, registerWriteTools } from './core'
+import { registerModelTools, registerReadTools, registerWriteTools } from './core'
 import { RestContentStore } from './store'
 
 export function buildServer(config: Config): McpServer {
@@ -26,7 +26,9 @@ export function buildServer(config: Config): McpServer {
         'get_content.' +
         (config.write
           ? ' Write with create_content / update_content / delete_content; fields ' +
-            'are validated against the model definition before writing.'
+            'are validated against the model definition before writing. Manage ' +
+            'the models themselves with create_model / update_model / ' +
+            'delete_model (owner only).'
           : '')
     }
   )
@@ -36,6 +38,7 @@ export function buildServer(config: Config): McpServer {
   registerReadTools(server, { getStore: async () => store })
   if (config.write) {
     registerWriteTools(server, { getStore: async () => store })
+    registerModelTools(server, { getStore: async () => store })
   }
 
   return server

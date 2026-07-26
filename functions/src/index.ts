@@ -28,6 +28,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import {
+  registerModelTools,
   registerReadTools,
   registerWriteTools,
   RestContentStore
@@ -61,6 +62,8 @@ initializeApp()
 const db = getFirestore()
 
 const WRITE_ROLES = ['owner', 'editor']
+/** Model management (create_model/update_model/delete_model) is owner-only, unlike content writes. */
+const MODEL_WRITE_ROLES = ['owner']
 
 function projectId(): string {
   const id = process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT
@@ -99,6 +102,7 @@ function buildReadOnlyServer(): McpServer {
 /** Read/write server scoped to the token's space; appUid stays a tool argument. */
 function buildTokenServer(token: TokenInfo): McpServer {
   const canWrite = WRITE_ROLES.includes(token.role)
+  const canManageModels = MODEL_WRITE_ROLES.includes(token.role)
   const server = new McpServer(
     { name: 'bridgeui-cms-mcp-remote', version: '0.1.0' },
     {
@@ -110,6 +114,10 @@ function buildTokenServer(token: TokenInfo): McpServer {
         (canWrite
           ? ' Write with create_content / update_content / delete_content; fields ' +
             'are validated against the model definition before writing.'
+          : '') +
+        (canManageModels
+          ? ' Your token has the owner role, so you can also manage models with ' +
+            'create_model / update_model / delete_model.'
           : '')
     }
   )
@@ -126,6 +134,7 @@ function buildTokenServer(token: TokenInfo): McpServer {
     })
   registerReadTools(server, { extraSchema, getStore })
   if (canWrite) registerWriteTools(server, { extraSchema, getStore })
+  if (canManageModels) registerModelTools(server, { extraSchema, getStore })
   return server
 }
 
@@ -142,8 +151,10 @@ function buildUserServer(uid: string): McpServer {
       instructions:
         'Read and write access to the BridgeUI CMS, acting as your logged-in ' +
         'account. Every tool takes `spaceUid` and `appUid` arguments. Reads are ' +
-        'public; writes require that you are an owner/editor member of the ' +
-        'target space. Call list_models first to learn the content models.'
+        'public; content writes require that you are an owner/editor member of ' +
+        'the target space; model management (create_model / update_model / ' +
+        'delete_model) requires that you are the space owner. Call list_models ' +
+        'first to learn the content models.'
     }
   )
   const extraSchema = {
@@ -171,6 +182,22 @@ function buildUserServer(uid: string): McpServer {
         throw new Error(
           `あなたはスペース "${spaceUid}" のメンバー（owner / editor）ではありません。` +
             ` / You are not an owner/editor member of space "${spaceUid}".`
+        )
+      }
+      return new AdminContentStore({ db, projectId: projectId(), spaceId, spaceUid, appUid })
+    }
+  })
+  registerModelTools(server, {
+    extraSchema,
+    getStore: async (args) => {
+      const spaceUid = args.spaceUid as string
+      const appUid = args.appUid as string
+      const spaceId = await resolveSpaceId(db, spaceUid)
+      const role = await getMemberRole(db, spaceId, uid)
+      if (!MODEL_WRITE_ROLES.includes(role)) {
+        throw new Error(
+          `あなたはスペース "${spaceUid}" のオーナーではありません。モデル操作には owner 権限が必要です。` +
+            ` / You are not the owner of space "${spaceUid}". Model management requires the owner role.`
         )
       }
       return new AdminContentStore({ db, projectId: projectId(), spaceId, spaceUid, appUid })

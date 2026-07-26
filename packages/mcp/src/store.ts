@@ -11,12 +11,13 @@ import type { Config } from './config'
 import type {
   GetContentArgs,
   GetContentsArgs,
+  ModelStore,
   WritableContentStore
 } from './core'
 import { CmsRest } from './firestore'
 import type { ModelDef } from '@portfolio-cms/schema'
 
-export class RestContentStore implements WritableContentStore {
+export class RestContentStore implements WritableContentStore, ModelStore {
   private readonly rest: CmsRest
   private readonly client: Client
 
@@ -57,5 +58,33 @@ export class RestContentStore implements WritableContentStore {
 
   deleteItem(modelUid: string, contentId: string): Promise<void> {
     return this.rest.deleteItem(modelUid, contentId)
+  }
+
+  // ModelStore: space/app are fixed by env config, so the spaceUid/appUid
+  // arguments (used by the multi-tenant remote store) are ignored here.
+
+  findModel(
+    _spaceUid: string,
+    _appUid: string,
+    modelUid: string
+  ): Promise<{ docId: string; model: ModelDef } | null> {
+    return this.rest.findModelDoc(modelUid)
+  }
+
+  writeModel(
+    _spaceUid: string,
+    _appUid: string,
+    docId: string | null,
+    model: ModelDef
+  ): Promise<void> {
+    return this.rest.writeModel(docId, model)
+  }
+
+  deleteModel(_spaceUid: string, _appUid: string, docId: string): Promise<void> {
+    return this.rest.deleteModel(docId)
+  }
+
+  countContents(_spaceUid: string, _appUid: string, modelUid: string): Promise<number> {
+    return this.rest.countContents(modelUid)
   }
 }
