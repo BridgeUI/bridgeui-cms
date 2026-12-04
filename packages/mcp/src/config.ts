@@ -18,6 +18,10 @@
  *   CMS_AUTH_HOST    Firebase Auth emulator host (e.g. "127.0.0.1:9099").
  *                    When set, Identity Toolkit / Secure Token calls are routed
  *                    to the emulator instead of googleapis.com
+ *
+ * Optional (media uploads):
+ *   CMS_STORAGE_BUCKET  Storage bucket (default "<CMS_PROJECT_ID>.firebasestorage.app")
+ *   CMS_STORAGE_HOST    Storage emulator host (e.g. "127.0.0.1:9199")
  */
 
 export interface WriteConfig {
@@ -38,6 +42,10 @@ export interface Config {
   ssl: boolean
   /** Present only when the three write env vars are all set. */
   write?: WriteConfig
+  /** Storage bucket for media uploads. Defaults to `<projectId>.firebasestorage.app`. */
+  storageBucket?: string
+  /** Storage emulator host, if targeting the emulator. */
+  storageHost?: string
 }
 
 function required(name: string): string {
@@ -88,6 +96,8 @@ export function loadConfig(): Config {
     appUid,
     host,
     ssl,
-    write: allWrite ? { apiKey: apiKey!, email: email!, password: password!, authHost } : undefined
+    write: allWrite ? { apiKey: apiKey!, email: email!, password: password!, authHost } : undefined,
+    storageBucket: optional('CMS_STORAGE_BUCKET'),
+    storageHost: optional('CMS_STORAGE_HOST')
   }
 }

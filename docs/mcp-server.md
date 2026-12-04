@@ -20,10 +20,22 @@ two ways, sharing the same tools and validation core:
   - `get_contents` — list a model's items, with Newt-style `order` and
     `depth`-based `refList` resolution
   - `get_content` — fetch a single item by id
+  - `list_media` — list the space's media library (images), newest first,
+    with fileName search and pagination
 - **Write** (registered only when Firebase Auth credentials are configured):
   - `create_content` — create an item (validated against the model)
-  - `update_content` — partial update (merge → validate → write back)
+  - `update_content` — partial update: replace top-level `fields` and/or edit
+    inside them with path `patches` (e.g. `gallery[0].altText`), then
+    validate → write back
   - `delete_content` — delete an item
+  - `image` / `imageList` values may be `{ "mediaId": "<id>", "altText"?: "..." }`
+    references; the server expands them from the media library
+- **Media** (registered together with the write tools; owner/editor):
+  - `upload_media` — upload png / jpeg / webp / gif / svg (≤ 10 MB) from base64
+    `data` or an https `sourceUrl`
+  - `update_media` — change a library image's `altText` / `fileName`
+  - `delete_media` — delete a library image; refused while contents still use
+    it unless `force: true`
 - **Model management** (registered together with the write tools, but only
   usable by **owner** accounts — `firestore.rules` rejects editor/other
   roles):
@@ -57,6 +69,8 @@ Integration** screen.
 | `CMS_AUTH_EMAIL`    | write    | Member account email (editor recommended)                   |
 | `CMS_AUTH_PASSWORD` | write    | Member account password                                     |
 | `CMS_AUTH_HOST`     | no       | Firebase Auth emulator host (`127.0.0.1:9099`)              |
+| `CMS_STORAGE_BUCKET` | no      | Storage bucket for `upload_media` (default `<project-id>.firebasestorage.app`) |
+| `CMS_STORAGE_HOST`  | no       | Storage emulator host (`127.0.0.1:9199`)                    |
 
 The three write variables must all be set to enable the write tools, or all be
 omitted to run read-only.
@@ -170,9 +184,9 @@ collection-group index and the updated rules; `hosting` publishes the rewrites.)
 
 | URL | Access | Tools |
 | --- | ------ | ----- |
-| `https://<project-id>.web.app/mcp/user` | **OAuth login (recommended)** — log in with your CMS account | read **and** `create_content` / `update_content` / `delete_content`; writes use **your own** membership. `create_model` / `update_model` / `delete_model` are additionally registered when your membership role is **owner**. Tools take `spaceUid` + `appUid` |
-| `https://<project-id>.web.app/mcp` | public (reads are public anyway) | `list_models` / `get_contents` / `get_content` — every tool takes `spaceUid` + `appUid` (multi-tenant) |
-| `https://<project-id>.web.app/mcp/t/<token>` | space token (headless/automation) | read **and** write, scoped to the token's space; `create_model` / `update_model` / `delete_model` are additionally registered for **owner**-role tokens. Tools take `appUid` |
+| `https://<project-id>.web.app/mcp/user` | **OAuth login (recommended)** — log in with your CMS account | read **and** `create_content` / `update_content` / `delete_content` / `upload_media` / `update_media` / `delete_media`; writes use **your own** membership. `create_model` / `update_model` / `delete_model` are additionally registered when your membership role is **owner**. Tools take `spaceUid` + `appUid` |
+| `https://<project-id>.web.app/mcp` | public (reads are public anyway) | `list_models` / `get_contents` / `get_content` — every tool takes `spaceUid` + `appUid` (multi-tenant); `list_media` takes `spaceUid` only |
+| `https://<project-id>.web.app/mcp/t/<token>` | space token (headless/automation) | read **and** write, scoped to the token's space; `create_model` / `update_model` / `delete_model` are additionally registered for **owner**-role tokens. Tools take `appUid` (media tools take none) |
 
 ### Recommended: log in with OAuth (`/mcp/user`)
 

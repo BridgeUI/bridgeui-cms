@@ -12,3 +12,4 @@ storage-debug.log
 .firebase/
 service-account.json
 scripts/export/
+.test-dist/
