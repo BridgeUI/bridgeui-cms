@@ -8,15 +8,25 @@
  * @bridgeuidev/cms-client (public REST) for identical depth/order semantics.
  */
 import { createClient, type Client } from '@bridgeuidev/cms-client'
-import type {
-  GetContentArgs,
-  GetContentsArgs,
-  ModelStore,
-  WritableContentStore
+import {
+  downloadUrl,
+  imageFieldsOf,
+  storagePathOf,
+  toMediaItem,
+  valueReferencesMedia,
+  type GetContentArgs,
+  type GetContentsArgs,
+  type MediaItem,
+  type MediaReference,
+  type MediaStore,
+  type MediaUploadInput,
+  type ModelStore,
+  type WritableContentStore
 } from '@bridgeuidev/cms-mcp/core'
 import { validateModelDef, type ModelDef } from '@portfolio-cms/schema'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Firestore } from 'firebase-admin/firestore'
+import { getStorage } from 'firebase-admin/storage'
 
 /** Firestore REST host/ssl for cms-client, honoring the emulator. */
 export function clientTransport(): { host?: string; ssl: boolean } {
@@ -236,6 +246,11 @@ export class AdminContentStore implements WritableContentStore, ModelStore {
     await col.doc(contentId).delete()
   }
 
+  /** Media lookups for `{ mediaId }` expansion stay inside this space. */
+  getMedia(mediaId: string): Promise<MediaItem | null> {
+    return new AdminMediaStore({ db: this.db, spaceId: this.spaceId }).getMedia(mediaId)
+  }
+
   // -------------------------------------------------------------------------
   // ModelStore (owner-only model management; see functions/src/index.ts
   // MODEL_WRITE_ROLES). The ModelStore contract takes spaceUid/appUid as
@@ -293,5 +308,126 @@ export class AdminContentStore implements WritableContentStore, ModelStore {
     const col = await this.itemsCollection(modelUid)
     const snap = await col.count().get()
     return snap.data().count
+  }
+}
+
+// ---------------------------------------------------------------------------
+// AdminMediaStore — the space-level media library (spaces/{spaceId}/assets)
+// ---------------------------------------------------------------------------
+
+/**
+ * Media library access rooted at one space. Same layout as the admin uploader
+ * (admin/src/assets.ts): Storage object spaces/{spaceId}/assets/{assetId}/{fileName}
+ * plus a metadata doc spaces/{spaceId}/assets/{assetId}. Write authorization
+ * (owner/editor) is checked by the caller before this store is constructed for
+ * writes — the Admin SDK bypasses storage.rules / firestore.rules.
+ */
+export class AdminMediaStore implements MediaStore {
+  private readonly db: Firestore
+  private readonly spaceId: string
+
+  constructor(options: { db: Firestore; spaceId: string }) {
+    this.db = options.db
+    this.spaceId = options.spaceId
+  }
+
+  private assets() {
+    return this.db.collection('spaces').doc(this.spaceId).collection('assets')
+  }
+
+  async listMedia(): Promise<MediaItem[]> {
+    const snap = await this.assets().get()
+    return snap.docs.map((d) => toMediaItem(d.id, d.data()))
+  }
+
+  async getMedia(mediaId: string): Promise<MediaItem | null> {
+    if (!mediaId || mediaId.includes('/')) return null
+    const doc = await this.assets().doc(mediaId).get()
+    return doc.exists ? toMediaItem(doc.id, doc.data() ?? {}) : null
+  }
+
+  async uploadMedia(input: MediaUploadInput): Promise<MediaItem> {
+    const bucket = getStorage().bucket()
+    const path = `spaces/${this.spaceId}/assets/${input.assetId}/${input.fileName}`
+    const token = randomUUID()
+    await bucket.file(path).save(Buffer.from(input.data), {
+      resumable: false,
+      contentType: input.contentType,
+      // Same token mechanism getDownloadURL() uses, so `src` is a normal public download URL.
+      metadata: { metadata: { firebaseStorageDownloadTokens: token } }
+    })
+    const item: MediaItem = {
+      _id: input.assetId,
+      src: downloadUrl({
+        bucket: bucket.name,
+        path,
+        token,
+        emulatorHost: process.env.FIREBASE_STORAGE_EMULATOR_HOST
+      }),
+      fileName: input.fileName,
+      fileType: input.contentType,
+      width: input.width,
+      height: input.height,
+      altText: input.altText,
+      createdAt: new Date().toISOString()
+    }
+    await this.assets().doc(input.assetId).set({ ...item, path })
+    return item
+  }
+
+  async updateMedia(
+    mediaId: string,
+    patch: { altText?: string; fileName?: string }
+  ): Promise<MediaItem | null> {
+    const ref = this.assets().doc(mediaId)
+    const doc = await ref.get()
+    if (!doc.exists) return null
+    await ref.update(patch)
+    return toMediaItem(mediaId, { ...doc.data(), ...patch })
+  }
+
+  async deleteMedia(mediaId: string): Promise<void> {
+    const ref = this.assets().doc(mediaId)
+    const doc = await ref.get()
+    if (!doc.exists) return
+    const path = storagePathOf(doc.data() ?? {})
+    if (path) {
+      try {
+        await getStorage().bucket().file(path).delete({ ignoreNotFound: true })
+      } catch (err) {
+        // Legacy assets/** objects may be undeletable; drop the metadata anyway (same as admin UI).
+        console.warn(`[mcp] could not delete storage object ${path}:`, err)
+      }
+    }
+    await ref.delete()
+  }
+
+  /** Scans every app in the space for image/imageList values embedding this id. */
+  async findMediaReferences(mediaId: string): Promise<{ scope: string; references: MediaReference[] }> {
+    const references: MediaReference[] = []
+    const apps = await this.db.collection('spaces').doc(this.spaceId).collection('apps').get()
+    for (const app of apps.docs) {
+      const appUid = String(app.get('uid') ?? app.id)
+      const models = await app.ref.collection('models').get()
+      for (const modelDoc of models.docs) {
+        const parsed = validateModelDef(modelDoc.data())
+        if (!parsed.ok) continue
+        const fields = imageFieldsOf(parsed.value)
+        if (fields.length === 0) continue
+        const items = await app.ref
+          .collection('contents')
+          .doc(parsed.value.uid)
+          .collection('items')
+          .get()
+        for (const item of items.docs) {
+          for (const field of fields) {
+            if (valueReferencesMedia(item.get(field.uid), mediaId)) {
+              references.push({ appUid, modelUid: parsed.value.uid, contentId: item.id, field: field.uid })
+            }
+          }
+        }
+      }
+    }
+    return { scope: 'space', references }
   }
 }

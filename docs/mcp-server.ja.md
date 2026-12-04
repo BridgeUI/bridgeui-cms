@@ -20,10 +20,22 @@
   - `get_contents` — モデルのアイテム一覧。Newt 互換の `order` と
     `depth` による `refList` 参照解決に対応
   - `get_content` — id を指定して 1 件取得
+  - `list_media` — スペースのメディアライブラリ（画像）一覧。新しい順で、
+    ファイル名の部分一致検索とページ送りに対応
 - **書き込み**（Firebase Auth の認証情報が設定されているときのみ登録）:
   - `create_content` — アイテム作成（モデル定義で検証）
-  - `update_content` — 部分更新（マージ → 検証 → 全体を書き戻し）
+  - `update_content` — 部分更新。`fields` でトップレベルの欄を置き換え、
+    `patches` でパス指定の部分編集（例: `gallery[0].altText`）をしたうえで
+    検証 → 全体を書き戻し
   - `delete_content` — アイテム削除
+  - `image` / `imageList` の値は `{ "mediaId": "<id>", "altText"?: "..." }` で
+    指定でき、サーバーがメディアライブラリから完全な形に組み立てて保存
+- **メディア**（write ツールと合わせて登録。owner / editor のみ）:
+  - `upload_media` — png / jpeg / webp / gif / svg（10MB まで）を base64 の
+    `data` か https の `sourceUrl` からアップロード
+  - `update_media` — ライブラリの画像の `altText` / `fileName` を変更
+  - `delete_media` — ライブラリの画像を削除。コンテンツから使われている間は
+    `force: true` を付けない限り拒否
 - **モデル管理**（write ツールと合わせて登録されますが、実際に使えるのは
   **owner** アカウントのみ — `firestore.rules` が editor 以下のロールを拒否します）:
   - `create_model` — `ModelDef` 一式からモデルを新規作成（uid の重複は拒否）
@@ -54,6 +66,8 @@
 | `CMS_AUTH_EMAIL`    | 書込     | メンバーアカウントのメール（editor 推奨）                  |
 | `CMS_AUTH_PASSWORD` | 書込     | そのアカウントのパスワード                                 |
 | `CMS_AUTH_HOST`     | 任意     | Firebase Auth エミュレータのホスト（`127.0.0.1:9099`）     |
+| `CMS_STORAGE_BUCKET` | 任意    | `upload_media` の保存先バケット（既定: `<project-id>.firebasestorage.app`） |
+| `CMS_STORAGE_HOST`  | 任意     | Storage エミュレータのホスト（`127.0.0.1:9199`）           |
 
 書き込み用の 3 変数は、3 つとも設定すると write ツールが有効になり、すべて省略すると
 読み取り専用で動きます。
@@ -166,9 +180,9 @@ rules のため、`hosting` は rewrite の公開のために含めます）
 
 | URL | アクセス | ツール |
 | --- | -------- | ------ |
-| `https://<project-id>.web.app/mcp/user` | **OAuth ログイン（推奨）** — CMS アカウントでログイン | read に加えて `create_content` / `update_content` / `delete_content`。書き込みは**あなた自身**の membership で認可。あなたの membership ロールが **owner** の場合は `create_model` / `update_model` / `delete_model` も追加で登録されます。各ツールは `spaceUid` / `appUid` 引数 |
-| `https://<project-id>.web.app/mcp` | 公開（read はもともと公開） | `list_models` / `get_contents` / `get_content` — 各ツールが `spaceUid` / `appUid` 引数（マルチテナント） |
-| `https://<project-id>.web.app/mcp/t/<token>` | スペーストークン（ヘッドレス/自動化） | read に加えて write。範囲はトークンのスペースに限定。**owner** ロールのトークンの場合は `create_model` / `update_model` / `delete_model` も追加で登録されます。各ツールは `appUid` 引数 |
+| `https://<project-id>.web.app/mcp/user` | **OAuth ログイン（推奨）** — CMS アカウントでログイン | read に加えて `create_content` / `update_content` / `delete_content` / `upload_media` / `update_media` / `delete_media`。書き込みは**あなた自身**の membership で認可。あなたの membership ロールが **owner** の場合は `create_model` / `update_model` / `delete_model` も追加で登録されます。各ツールは `spaceUid` / `appUid` 引数 |
+| `https://<project-id>.web.app/mcp` | 公開（read はもともと公開） | `list_models` / `get_contents` / `get_content` — 各ツールが `spaceUid` / `appUid` 引数（マルチテナント）。`list_media` は `spaceUid` のみ |
+| `https://<project-id>.web.app/mcp/t/<token>` | スペーストークン（ヘッドレス/自動化） | read に加えて write。範囲はトークンのスペースに限定。**owner** ロールのトークンの場合は `create_model` / `update_model` / `delete_model` も追加で登録されます。各ツールは `appUid` 引数（メディア系は引数なし） |
 
 ### 推奨: OAuth でログイン（`/mcp/user`）
 

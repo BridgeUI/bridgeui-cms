@@ -42,7 +42,8 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "start": "node dist/index.js",
-    "prepublishOnly": "tsup"
+    "prepublishOnly": "tsup",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --outdir=.test-dist --log-level=warning --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" && node --test .test-dist/*.test.js"
   },
   "dependencies": {
     "@bridgeuidev/cms-client": "^0.1.1",

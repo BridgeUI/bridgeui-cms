@@ -15,9 +15,10 @@ import type {
   WritableContentStore
 } from './core'
 import { CmsRest } from './firestore'
+import type { MediaItem, MediaReference, MediaStore, MediaUploadInput } from './media'
 import type { ModelDef } from '@portfolio-cms/schema'
 
-export class RestContentStore implements WritableContentStore, ModelStore {
+export class RestContentStore implements WritableContentStore, ModelStore, MediaStore {
   private readonly rest: CmsRest
   private readonly client: Client
 
@@ -86,5 +87,34 @@ export class RestContentStore implements WritableContentStore, ModelStore {
 
   countContents(_spaceUid: string, _appUid: string, modelUid: string): Promise<number> {
     return this.rest.countContents(modelUid)
+  }
+
+  // MediaStore: the space-level media library of the configured space.
+
+  listMedia(): Promise<MediaItem[]> {
+    return this.rest.listMedia()
+  }
+
+  getMedia(mediaId: string): Promise<MediaItem | null> {
+    return this.rest.getMedia(mediaId)
+  }
+
+  uploadMedia(input: MediaUploadInput): Promise<MediaItem> {
+    return this.rest.uploadMedia(input)
+  }
+
+  updateMedia(
+    mediaId: string,
+    patch: { altText?: string; fileName?: string }
+  ): Promise<MediaItem | null> {
+    return this.rest.updateMedia(mediaId, patch)
+  }
+
+  deleteMedia(mediaId: string): Promise<void> {
+    return this.rest.deleteMedia(mediaId)
+  }
+
+  findMediaReferences(mediaId: string): Promise<{ scope: string; references: MediaReference[] }> {
+    return this.rest.findMediaReferences(mediaId)
   }
 }

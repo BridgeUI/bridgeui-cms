@@ -39,6 +39,8 @@ Configuration is entirely through environment variables (below).
 | `CMS_AUTH_EMAIL`    | write    | Email of a member account (**editor** recommended)                  |
 | `CMS_AUTH_PASSWORD` | write    | That account's password                                             |
 | `CMS_AUTH_HOST`     | no       | Firebase Auth emulator host (e.g. `127.0.0.1:9099`)                  |
+| `CMS_STORAGE_BUCKET` | no      | Storage bucket for `upload_media` (default `<CMS_PROJECT_ID>.firebasestorage.app`) |
+| `CMS_STORAGE_HOST`  | no       | Storage emulator host (e.g. `127.0.0.1:9199`)                        |
 
 The three **write** variables must be provided together. Provide all three to
 enable the write tools, or none to run read-only. Copy `CMS_PROJECT_ID`,
@@ -51,7 +53,8 @@ Read tools (always available):
 
 | Tool           | Input                                          | Output                                                          |
 | -------------- | ---------------------------------------------- | -------------------------------------------------------------- |
-| `list_models`  | –                                              | Every model: `uid`, `label`, `titleField`, `defaultOrder`, and a per-field summary (`uid`, `type`, `required`, refList `model`, select `options`, objectList sub-fields). Call this first. |
+| `list_models`  | –                                              | Every model: `uid`, `label`, `titleField`, `defaultOrder`, and a per-field summary (`uid`, `label`, `type`, `required`, refList `model`, select `options`, objectList sub-fields, and `value` — the shape a value of that field takes, e.g. the ImageAsset keys for `image`). Call this first. |
+| `list_media`   | `query?`, `limit?`, `cursor?`                  | The space's media library, newest first: `{ total, items, nextCursor }`. Each item is `{ _id, src, fileName, fileType, width, height, altText, createdAt }` — the same ImageAsset that `image`/`imageList` fields embed. `query` filters by fileName substring. |
 | `get_contents` | `modelUid`, `order?`, `depth?`, `limit?`, `skip?` | `{ skip, limit, total, items }`. `depth` resolves `refList` fields into full objects (default 1). |
 | `get_content`  | `modelUid`, `contentId`, `depth?`              | The single item, or `null`.                                    |
 
@@ -61,7 +64,7 @@ are set):
 | Tool             | Input                                   | Behaviour                                                                    |
 | ---------------- | --------------------------------------- | --------------------------------------------------------------------------- |
 | `create_content` | `modelUid`, `fields`, `contentId?`      | Validates `fields` against the model, sets `_sys.createdAt/updatedAt`, writes. A generated id is used unless `contentId` is given (and must not already exist). |
-| `update_content` | `modelUid`, `contentId`, `fields`       | Merges `fields` over the existing document, validates the result, writes it back in full. Unlisted fields are preserved; `_sys.updatedAt` is refreshed and `createdAt` kept. |
+| `update_content` | `modelUid`, `contentId`, `fields?`, `patches?` | Replaces the top-level `fields` given, then applies `patches` (`{ path, value?, op? }`, e.g. `gallery[0].altText`; `op: "remove"` deletes an element), validates the result, writes it back in full. Untouched fields are preserved; `_sys.updatedAt` is refreshed and `createdAt` kept. |
 | `delete_content` | `modelUid`, `contentId`                 | Deletes the item (irreversible).                                            |
 
 `fields` is a plain object keyed by field uid; `_id`/`_sys` are ignored if
@@ -69,6 +72,28 @@ present. Validation follows the CMS content contract (required fields, types,
 `select` options, `refList` = array of content-id strings, `image` =
 ImageAsset object, etc.). On validation failure the tool returns an error
 result listing the problems instead of writing.
+
+`image` / `imageList` values can be given as references to the media library
+instead of full ImageAsset objects: `{ "mediaId": "<_id>", "altText"?: "..." }`.
+The server expands them to the full object (`src`, `width`, …) before
+validating; `altText` overrides the library's alt text for that embedding. An
+unknown id fails with `code: "not_found"`.
+
+Media tools (registered together with the write tools; `list_media` is always
+available). The media library is shared by every app in the space:
+
+| Tool           | Input                                                                 | Behaviour |
+| -------------- | --------------------------------------------------------------------- | --------- |
+| `upload_media` | `fileName`, `contentType?`, exactly one of `data` (base64) / `sourceUrl` (https), `altText?` | Uploads png / jpeg / webp / gif / svg up to 10 MB to `spaces/{spaceId}/assets/{id}/{fileName}` (the admin UI's layout) and returns the media object. Width/height are read from the file. |
+| `update_media` | `mediaId`, `altText?`, `fileName?`                                    | Updates the library entry. Contents embed a copy, so they keep their old values; the result's `usedBy` lists them. |
+| `delete_media` | `mediaId`, `force?`                                                   | Deletes the file and its entry. Refused with `code: "in_use"` (listing `usedBy`) while contents still embed it, unless `force: true`. The stdio server only checks its own app. |
+
+Errors are returned as `{ error, code }`, with `code` one of `forbidden`,
+`too_large`, `unsupported_type`, `not_found`, `in_use`, `invalid_arguments`,
+`invalid_data`, `invalid_source_url`, `source_fetch_failed`, `invalid_patch`.
+Uploads go to `CMS_STORAGE_BUCKET` (default `<CMS_PROJECT_ID>.firebasestorage.app`;
+`CMS_STORAGE_HOST` targets the Storage emulator) and are authorized by
+`storage.rules` (owner/editor).
 
 Model tools (registered together with the write tools, but writes only
 succeed when the configured account has the **owner** role — `firestore.rules`

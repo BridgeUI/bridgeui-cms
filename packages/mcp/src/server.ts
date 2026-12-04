@@ -9,6 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { AuthManager } from './auth'
 import type { Config } from './config'
 import { registerModelTools, registerReadTools, registerWriteTools } from './core'
+import { registerMediaTools } from './media'
 import { RestContentStore } from './store'
 
 export function buildServer(config: Config): McpServer {
@@ -28,8 +29,10 @@ export function buildServer(config: Config): McpServer {
           ? ' Write with create_content / update_content / delete_content; fields ' +
             'are validated against the model definition before writing. Manage ' +
             'the models themselves with create_model / update_model / ' +
-            'delete_model (owner only).'
-          : '')
+            'delete_model (owner only). Manage images with list_media / ' +
+            'upload_media / update_media / delete_media, and reference them in ' +
+            'content as { "mediaId": "<_id>", "altText"?: "..." }.'
+          : ' list_media lists the space\'s image library.')
     }
   )
 
@@ -40,6 +43,10 @@ export function buildServer(config: Config): McpServer {
     registerWriteTools(server, { getStore: async () => store })
     registerModelTools(server, { getStore: async () => store })
   }
+  registerMediaTools(server, {
+    getReadStore: async () => store,
+    getWriteStore: config.write ? async () => store : undefined
+  })
 
   return server
 }

@@ -28,6 +28,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import {
+  MediaError,
+  registerMediaTools,
   registerModelTools,
   registerReadTools,
   registerWriteTools,
@@ -40,6 +42,7 @@ import type { Response } from 'express'
 import { z } from 'zod'
 import {
   AdminContentStore,
+  AdminMediaStore,
   clientTransport,
   getMemberRole,
   resolveSpaceId,
@@ -71,6 +74,29 @@ function projectId(): string {
   return id
 }
 
+const spaceUidArg = z
+  .string()
+  .describe('Space uid (from the admin "Settings & Integration" screen)')
+
+/** Media store for a space given by uid (reads are public, like the metadata docs). */
+async function mediaStoreFor(spaceUid: string): Promise<AdminMediaStore> {
+  return new AdminMediaStore({ db, spaceId: await resolveSpaceId(db, spaceUid) })
+}
+
+/** Throws a `forbidden` MediaError unless `uid` is an owner/editor of the space. */
+async function requireWriter(spaceUid: string, uid: string): Promise<string> {
+  const spaceId = await resolveSpaceId(db, spaceUid)
+  const role = await getMemberRole(db, spaceId, uid)
+  if (!WRITE_ROLES.includes(role)) {
+    throw new MediaError(
+      'forbidden',
+      `あなたはスペース "${spaceUid}" のメンバー（owner / editor）ではありません。` +
+        ` / You are not an owner/editor member of space "${spaceUid}".`
+    )
+  }
+  return spaceId
+}
+
 /** Read-only multi-tenant server: spaceUid/appUid arrive as tool arguments. */
 function buildReadOnlyServer(): McpServer {
   const server = new McpServer(
@@ -80,9 +106,14 @@ function buildReadOnlyServer(): McpServer {
         'Read-only access to a BridgeUI CMS instance. Every tool takes ' +
         '`spaceUid` and `appUid` arguments identifying the space/app to read ' +
         '(ask the user for them if unknown). Call list_models first to learn ' +
-        'the content models, then read with get_contents / get_content.'
+        'the content models, then read with get_contents / get_content. ' +
+        'list_media (spaceUid only) lists the space\'s image library.'
     }
   )
+  registerMediaTools(server, {
+    extraSchema: { spaceUid: spaceUidArg },
+    getReadStore: (args) => mediaStoreFor(args.spaceUid as string)
+  })
   registerReadTools(server, {
     extraSchema: {
       spaceUid: z.string().describe('Space uid (e.g. from the admin "Settings & Integration" screen)'),
@@ -113,8 +144,10 @@ function buildTokenServer(token: TokenInfo): McpServer {
         'first to learn the content models.' +
         (canWrite
           ? ' Write with create_content / update_content / delete_content; fields ' +
-            'are validated against the model definition before writing.'
-          : '') +
+            'are validated against the model definition before writing. Manage ' +
+            'images with list_media / upload_media / update_media / delete_media ' +
+            '(no appUid; the media library is shared by the whole space).'
+          : ' list_media lists the space\'s image library.') +
         (canManageModels
           ? ' Your token has the owner role, so you can also manage models with ' +
             'create_model / update_model / delete_model.'
@@ -135,6 +168,12 @@ function buildTokenServer(token: TokenInfo): McpServer {
   registerReadTools(server, { extraSchema, getStore })
   if (canWrite) registerWriteTools(server, { extraSchema, getStore })
   if (canManageModels) registerModelTools(server, { extraSchema, getStore })
+  // The media library is space-level, so media tools take no appUid.
+  const mediaStore = async () => new AdminMediaStore({ db, spaceId: token.spaceId })
+  registerMediaTools(server, {
+    getReadStore: mediaStore,
+    getWriteStore: canWrite ? mediaStore : undefined
+  })
   return server
 }
 
@@ -154,7 +193,10 @@ function buildUserServer(uid: string): McpServer {
         'public; content writes require that you are an owner/editor member of ' +
         'the target space; model management (create_model / update_model / ' +
         'delete_model) requires that you are the space owner. Call list_models ' +
-        'first to learn the content models.'
+        'first to learn the content models. Images live in the space-level media ' +
+        'library: list_media / upload_media / update_media / delete_media take ' +
+        '`spaceUid` only; reference an image in content as ' +
+        '{ "mediaId": "<_id>", "altText"?: "..." }.'
     }
   )
   const extraSchema = {
@@ -202,6 +244,12 @@ function buildUserServer(uid: string): McpServer {
       }
       return new AdminContentStore({ db, projectId: projectId(), spaceId, spaceUid, appUid })
     }
+  })
+  registerMediaTools(server, {
+    extraSchema: { spaceUid: spaceUidArg },
+    getReadStore: (args) => mediaStoreFor(args.spaceUid as string),
+    getWriteStore: async (args) =>
+      new AdminMediaStore({ db, spaceId: await requireWriter(args.spaceUid as string, uid) })
   })
   return server
 }

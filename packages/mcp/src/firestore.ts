@@ -11,6 +11,17 @@ import { validateModelDef, type ModelDef } from '@portfolio-cms/schema'
 import type { AuthManager } from './auth'
 import type { Config } from './config'
 import { generateAutoId } from './core'
+import {
+  downloadUrl,
+  imageFieldsOf,
+  MediaError,
+  storagePathOf,
+  toMediaItem,
+  valueReferencesMedia,
+  type MediaItem,
+  type MediaReference,
+  type MediaUploadInput
+} from './media'
 
 // ---------------------------------------------------------------------------
 // Firestore REST "Value" JSON <-> plain JS
@@ -381,5 +392,149 @@ export class CmsRest {
       `projects/${this.config.projectId}/databases/(default)/documents/` +
       `${ctx.itemsPath(modelUid)}/${encodeURIComponent(contentId)}`
     await this.commit([{ delete: name }])
+  }
+
+  // -------------------------------------------------------------------------
+  // Media library (space-level: spaces/{spaceId}/assets). Metadata reads are
+  // public; writes carry the ID token so firestore.rules / storage.rules
+  // enforce owner/editor membership.
+  // -------------------------------------------------------------------------
+
+  private async assetsPath(): Promise<string> {
+    const ctx = await this.resolveContext()
+    return `spaces/${encodeURIComponent(ctx.spaceId)}/assets`
+  }
+
+  private docName(relativePath: string): string {
+    return `projects/${this.config.projectId}/databases/(default)/documents/${relativePath}`
+  }
+
+  private storageBucket(): string {
+    return this.config.storageBucket ?? `${this.config.projectId}.firebasestorage.app`
+  }
+
+  private storageOrigin(): string {
+    return this.config.storageHost
+      ? `http://${this.config.storageHost}`
+      : 'https://firebasestorage.googleapis.com'
+  }
+
+  async listMedia(): Promise<MediaItem[]> {
+    const docs = await this.listCollection(await this.assetsPath())
+    return docs.map((d) => toMediaItem(documentId(d.name), decodeFields(d.fields ?? {})))
+  }
+
+  private async getAssetDoc(mediaId: string): Promise<Record<string, unknown> | null> {
+    if (!mediaId || mediaId.includes('/')) return null
+    const doc = await this.getDocument(`${await this.assetsPath()}/${encodeURIComponent(mediaId)}`)
+    return doc ? decodeFields(doc.fields ?? {}) : null
+  }
+
+  async getMedia(mediaId: string): Promise<MediaItem | null> {
+    const data = await this.getAssetDoc(mediaId)
+    return data ? toMediaItem(mediaId, data) : null
+  }
+
+  async uploadMedia(input: MediaUploadInput): Promise<MediaItem> {
+    if (!this.auth) throw new Error('Write attempted without write configuration')
+    const ctx = await this.resolveContext()
+    const path = `spaces/${ctx.spaceId}/assets/${input.assetId}/${input.fileName}`
+    const bucket = this.storageBucket()
+    const idToken = await this.auth.getIdToken()
+    const res = await fetch(
+      `${this.storageOrigin()}/v0/b/${bucket}/o?name=${encodeURIComponent(path)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': input.contentType, Authorization: `Firebase ${idToken}` },
+        body: input.data
+      }
+    )
+    if (!res.ok) {
+      const body = await res.text().catch(() => '')
+      if (res.status === 401 || res.status === 403) {
+        throw new MediaError(
+          'forbidden',
+          'Storage refused the upload: the account must be an owner/editor of this space.',
+          { status: res.status }
+        )
+      }
+      throw new Error(`Storage upload failed with status ${res.status}: ${body}`)
+    }
+    const meta = (await res.json()) as { downloadTokens?: string }
+    const token = (meta.downloadTokens ?? '').split(',')[0]
+    const item: MediaItem = {
+      _id: input.assetId,
+      src: downloadUrl({ bucket, path, token, emulatorHost: this.config.storageHost }),
+      fileName: input.fileName,
+      fileType: input.contentType,
+      width: input.width,
+      height: input.height,
+      altText: input.altText,
+      createdAt: new Date().toISOString()
+    }
+    const name = this.docName(`${await this.assetsPath()}/${encodeURIComponent(input.assetId)}`)
+    await this.commit([{ update: { name, fields: encodeFields({ ...item, path }) } }])
+    return item
+  }
+
+  async updateMedia(
+    mediaId: string,
+    patch: { altText?: string; fileName?: string }
+  ): Promise<MediaItem | null> {
+    const existing = await this.getAssetDoc(mediaId)
+    if (!existing) return null
+    const name = this.docName(`${await this.assetsPath()}/${encodeURIComponent(mediaId)}`)
+    await this.commit([
+      {
+        update: { name, fields: encodeFields(patch) },
+        updateMask: { fieldPaths: Object.keys(patch) },
+        currentDocument: { exists: true }
+      }
+    ])
+    return toMediaItem(mediaId, { ...existing, ...patch })
+  }
+
+  async deleteMedia(mediaId: string): Promise<void> {
+    if (!this.auth) throw new Error('Write attempted without write configuration')
+    const existing = await this.getAssetDoc(mediaId)
+    if (!existing) return
+    const path = storagePathOf(existing)
+    if (path) {
+      const idToken = await this.auth.getIdToken()
+      const res = await fetch(
+        `${this.storageOrigin()}/v0/b/${this.storageBucket()}/o/${encodeURIComponent(path)}`,
+        { method: 'DELETE', headers: { Authorization: `Firebase ${idToken}` } }
+      ).catch(() => null)
+      if (res && !res.ok && res.status !== 404) {
+        // Legacy assets/** objects are read-only; drop the metadata anyway (same as admin UI).
+        console.error(`[cms-mcp] could not delete storage object ${path}: HTTP ${res.status}`)
+      }
+    }
+    const name = this.docName(`${await this.assetsPath()}/${encodeURIComponent(mediaId)}`)
+    await this.commit([{ delete: name }])
+  }
+
+  /** Scans this app's image/imageList fields (stdio is scoped to one app). */
+  async findMediaReferences(mediaId: string): Promise<{ scope: string; references: MediaReference[] }> {
+    const ctx = await this.resolveContext()
+    const references: MediaReference[] = []
+    for (const model of await this.listModels()) {
+      const fields = imageFieldsOf(model)
+      if (fields.length === 0) continue
+      for (const doc of await this.listCollection(ctx.itemsPath(model.uid))) {
+        const data = decodeFields(doc.fields ?? {})
+        for (const field of fields) {
+          if (valueReferencesMedia(data[field.uid], mediaId)) {
+            references.push({
+              appUid: this.config.appUid,
+              modelUid: model.uid,
+              contentId: documentId(doc.name),
+              field: field.uid
+            })
+          }
+        }
+      }
+    }
+    return { scope: `app:${this.config.appUid}`, references }
   }
 }

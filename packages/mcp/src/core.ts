@@ -24,6 +24,13 @@ import {
   type ModelDef
 } from '@portfolio-cms/schema'
 import { z, type ZodRawShape } from 'zod'
+import {
+  applyPathPatches,
+  mediaErrorResult,
+  resolveMediaRefs,
+  type MediaItem,
+  type PathPatch
+} from './media'
 
 // ---------------------------------------------------------------------------
 // Store abstraction
@@ -58,6 +65,8 @@ export interface WritableContentStore extends ContentStore {
   /** Full overwrite (or create) with plain-JS `fields`. */
   writeItem(modelUid: string, contentId: string, fields: Record<string, unknown>): Promise<void>
   deleteItem(modelUid: string, contentId: string): Promise<void>
+  /** Media-library lookup used to expand `{ mediaId }` image references. */
+  getMedia(mediaId: string): Promise<MediaItem | null>
 }
 
 /**
@@ -111,14 +120,40 @@ export function summarizeField(field: FieldDef): Record<string, unknown> {
   if (field.required) summary.required = true
   if (field.model) summary.model = field.model
   if (field.options) summary.options = field.options
+  summary.label = field.label
   if (field.type === 'objectList' && field.fields) {
     summary.fields = field.fields.map((sub) => ({
       uid: sub.uid,
+      label: sub.label,
       type: sub.type,
       ...(sub.required ? { required: true } : {})
     }))
   }
+  const valueShape = VALUE_SHAPES[field.type]
+  if (valueShape) summary.value = valueShape
   return summary
+}
+
+const IMAGE_ASSET_SHAPE =
+  '{ _id, src, fileName, fileType, width, height, altText } (a media object from list_media / upload_media)'
+
+/** How a stored value of each field type looks (shown by list_models). */
+const VALUE_SHAPES: Record<string, string> = {
+  text: 'string',
+  textarea: 'string',
+  html: 'string (HTML)',
+  number: 'number',
+  boolean: 'boolean',
+  date: 'string (ISO 8601)',
+  select: 'string (one of options)',
+  image:
+    `${IMAGE_ASSET_SHAPE}. On write you may instead pass { mediaId, altText? }; ` +
+    'the server expands it from the media library.',
+  imageList:
+    `array of ${IMAGE_ASSET_SHAPE}. On write each element may instead be ` +
+    '{ mediaId, altText? }.',
+  objectList: 'array of objects with the listed subfields',
+  refList: 'string[] of content ids of `model`'
 }
 
 export function summarizeModel(model: ModelDef): Record<string, unknown> {
@@ -258,8 +293,11 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
       description:
         'Create a content item. `fields` is validated against the model ' +
         'definition (required fields, types, select options, refList = string[] ' +
-        'of ids). `_sys.createdAt`/`updatedAt` are set automatically. Provide ' +
-        '`contentId` to choose the id, otherwise one is generated.',
+        'of ids). image/imageList values may be media objects or ' +
+        '{ "mediaId": "<id>", "altText"?: "..." } references, which are expanded ' +
+        'from the media library (see list_media). `_sys.createdAt`/`updatedAt` ' +
+        'are set automatically. Provide `contentId` to choose the id, otherwise ' +
+        'one is generated.',
       inputSchema: {
         ...extra,
         modelUid: z.string().describe('Model uid (see list_models)'),
@@ -282,6 +320,7 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
         const payload: Record<string, unknown> = { ...fields }
         delete payload._id
         delete payload._sys
+        await resolveMediaRefs(model, payload, (id) => store.getMedia(id))
 
         const validation = validateContent(model, payload)
         if (!validation.ok) {
@@ -302,7 +341,7 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
         await store.writeItem(modelUid, id, payload)
         return jsonResult({ ok: true, modelUid, contentId: id, _sys: payload._sys })
       } catch (err) {
-        return errorResult((err as Error).message)
+        return mediaErrorResult(err)
       }
     }
   )
@@ -312,17 +351,34 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
     {
       title: 'Update a content item',
       description:
-        'Partially update a content item: `fields` is merged over the existing ' +
-        'document, the merged result is validated against the model, then written ' +
-        'back in full. Fields not listed are preserved (including data left over ' +
-        'from removed model fields). `_sys.updatedAt` is refreshed; createdAt is kept.',
+        'Partially update a content item. `fields` replaces whole top-level ' +
+        'fields; `patches` then edits inside them by path, e.g. ' +
+        '{ "path": "gallery[0].altText", "value": "..." } or ' +
+        '{ "path": "gallery[2]", "op": "remove" } (a path may also append at ' +
+        'index = length). image/imageList values may be ' +
+        '{ "mediaId": "<id>", "altText"?: "..." } references (expanded from the ' +
+        'media library). The result is validated against the model, then ' +
+        'written back in full. Fields not touched are preserved (including data ' +
+        'left over from removed model fields). `_sys.updatedAt` is refreshed; ' +
+        'createdAt is kept.',
       inputSchema: {
         ...extra,
         modelUid: z.string().describe('Model uid (see list_models)'),
         contentId: z.string().describe('Content document id'),
         fields: z
           .record(z.string(), z.any())
-          .describe('Partial fields to merge (keyed by field uid)')
+          .optional()
+          .describe('Top-level fields to replace (keyed by field uid)'),
+        patches: z
+          .array(
+            z.object({
+              path: z.string().describe('e.g. "title", "image.altText", "gallery[0].altText"'),
+              value: z.any().optional().describe('New value (for op "set")'),
+              op: z.enum(['set', 'remove']).optional().describe('"set" (default) or "remove"')
+            })
+          )
+          .optional()
+          .describe('Path-level edits applied in order after `fields`')
       }
     },
     async (args: Record<string, unknown>) => {
@@ -330,7 +386,11 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
         const store = await options.getStore(args)
         const modelUid = args.modelUid as string
         const contentId = args.contentId as string
-        const fields = args.fields as Record<string, unknown>
+        const fields = (args.fields as Record<string, unknown> | undefined) ?? {}
+        const patches = (args.patches as PathPatch[] | undefined) ?? []
+        if (Object.keys(fields).length === 0 && patches.length === 0) {
+          return errorResult('Provide `fields` and/or `patches`.')
+        }
 
         const model = await store.getModel(modelUid)
         if (!model) return errorResult(`Unknown model "${modelUid}"`)
@@ -343,9 +403,16 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
         delete patch._id
         delete patch._sys
 
-        const merged: Record<string, unknown> = { ...existing, ...patch }
+        // Deep-copy so path patches never mutate the fetched document.
+        const merged: Record<string, unknown> = structuredClone({ ...existing, ...patch })
         delete merged._id
         delete merged._sys
+        try {
+          applyPathPatches(merged, patches)
+        } catch (err) {
+          return errorResult((err as Error).message, { code: 'invalid_patch' })
+        }
+        await resolveMediaRefs(model, merged, (id) => store.getMedia(id))
 
         const validation = validateContent(model, merged)
         if (!validation.ok) {
@@ -357,7 +424,7 @@ export function registerWriteTools(server: McpServer, options: WriteToolOptions)
         await store.writeItem(modelUid, contentId, merged)
         return jsonResult({ ok: true, modelUid, contentId, _sys: merged._sys })
       } catch (err) {
-        return errorResult((err as Error).message)
+        return mediaErrorResult(err)
       }
     }
   )
@@ -585,3 +652,17 @@ export function registerModelTools(server: McpServer, options: ModelToolsOptions
 export { RestContentStore } from './store'
 export type { Config, WriteConfig } from './config'
 export { AuthManager } from './auth'
+export {
+  registerMediaTools,
+  MediaError,
+  downloadUrl,
+  storagePathOf,
+  toMediaItem,
+  imageFieldsOf,
+  valueReferencesMedia,
+  type MediaItem,
+  type MediaReadStore,
+  type MediaReference,
+  type MediaStore,
+  type MediaUploadInput
+} from './media'
