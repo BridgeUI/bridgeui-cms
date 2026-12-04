@@ -72,6 +72,12 @@ npm run build
 npx firebase deploy --only firestore,storage,hosting
 ```
 
+   On the first Storage deploy, if asked "Cloud Storage for Firebase needs an IAM
+   Role to use cross-service rules. Grant the new role?", answer **Yes**.
+   `storage.rules` reads Firestore membership via `firestore.get()`, which
+   requires the "Firebase Rules Firestore Service Agent" role on the Storage
+   service agent (the emulators don't need it, so this never shows up locally).
+
 ## Troubleshooting
 
 - **`Cloud Firestore API has not been used ... or it is disabled`**:
@@ -88,6 +94,13 @@ npx firebase deploy --only firestore,storage,hosting
   (`PATH="/opt/homebrew/opt/openjdk/bin:$PATH"`)
 - **Signed in to the admin but can't create a space**: the rules may not be
   deployed. Re-run `npx firebase deploy --only firestore`
+- **Image upload fails with `storage/unauthorized` (even as owner)**: the IAM
+  role for cross-service rules has not been granted. If Firebase console →
+  Storage → Rules shows "Your rules use cross-service database calls, but your
+  project is not configured to make these calls", click **Fix issue** to grant
+  it (it can take a few minutes to apply). To grant it manually, give
+  `service-<project-number>@gcp-sa-firebasestorage.iam.gserviceaccount.com`
+  the role `roles/firebaserules.firestoreServiceAgent` in IAM
 
 ## Operating tips
 

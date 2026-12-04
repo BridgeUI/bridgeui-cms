@@ -68,6 +68,12 @@ npm run build
 npx firebase deploy --only firestore,storage,hosting
 ```
 
+   初回の Storage デプロイで「Cloud Storage for Firebase needs an IAM Role to use
+   cross-service rules. Grant the new role?」と聞かれたら **Yes** を選んでください。
+   `storage.rules` は Firestore の membership を `firestore.get()` で参照するため、
+   Storage のサービスエージェントに「Firebase Rules Firestore Service Agent」ロールが必要です
+   （エミュレータでは不要なので、ローカルでは問題が出ません）。
+
 ## トラブルシューティング
 
 - **`Cloud Firestore API has not been used ... or it is disabled`**:
@@ -81,6 +87,14 @@ npx firebase deploy --only firestore,storage,hosting
   `brew install openjdk` して `PATH="/opt/homebrew/opt/openjdk/bin:$PATH"` を通す
 - **admin にログインできたがスペースが作れない**: rules が未デプロイの可能性。
   `npx firebase deploy --only firestore` を再実行
+- **画像アップロードで `storage/unauthorized`（owner でも失敗する）**:
+  cross-service rules 用の IAM ロールが未付与です。Firebase コンソールの
+  Storage → ルールに「ルールはサービス間のデータベース呼び出しを使用していますが、
+  プロジェクトはこれらの呼び出しを実行するようには構成されていません」と出ていれば、
+  「問題を修正」を押してロールを付与してください（反映まで数分かかることがあります）。
+  手動で付ける場合は IAM で
+  `service-<プロジェクト番号>@gcp-sa-firebasestorage.iam.gserviceaccount.com` に
+  `roles/firebaserules.firestoreServiceAgent` を付与します
 
 ## 運用のヒント
 
